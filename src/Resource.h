@@ -81,5 +81,6 @@
 #define IDC_STATIC_LANGUAGE         2034
 #define IDC_COMBO_LANGUAGE          2035
 #define IDC_RADIO_BG_TRANSPARENT_DARK 2036
+#define IDC_CHECK_WRAP_AROUND        2037
 
 #define IDC_STATIC                  -1

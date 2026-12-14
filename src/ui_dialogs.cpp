@@ -1,4 +1,4 @@
-﻿
+
 #include "viewer.h"
 #include <commctrl.h>
 #include <stdio.h>
@@ -38,6 +38,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_CHECK_SHOW_OSD, Tr(StrId::ShowOsd));
     SetDlgItemTextW(hDlg, IDC_CHECK_ASK_DELETE, Tr(StrId::AskBeforeDelete));
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM, Tr(StrId::PreserveZoom));
+    SetDlgItemTextW(hDlg, IDC_CHECK_WRAP_AROUND, Tr(StrId::WrapAround));
     SetDlgItemTextW(hDlg, IDC_BTN_REGISTER_ASSOC, Tr(StrId::RegisterDefaultApp));
 
     SetDlgItemTextW(hDlg, IDC_STATIC_LANGUAGE, Tr(StrId::Language));
@@ -75,6 +76,20 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         }
 
         CheckDlgButton(hDlg, backgroundRadioIds[static_cast<int>(ctx.bgColor)], BST_CHECKED);
+
+        auto setCheck = [&](int id, bool on) {
+            CheckDlgButton(hDlg, id, on ? BST_CHECKED : BST_UNCHECKED);
+        };
+        setCheck(IDC_CHECK_ALWAYS_ON_TOP, ctx.alwaysOnTop);
+        setCheck(IDC_CHECK_START_FULLSCREEN, ctx.startFullScreen);
+        setCheck(IDC_CHECK_AUTO_REFRESH, ctx.isAutoRefresh);
+        setCheck(IDC_CHECK_SMOOTH_SCALING, ctx.smoothScaling);
+        setCheck(IDC_CHECK_FADE_ANIMATION, ctx.enableFadeAnimation);
+        setCheck(IDC_CHECK_SHOW_OSD, ctx.isOsdVisible);
+        setCheck(IDC_CHECK_ASK_DELETE, ctx.askToDelete);
+        setCheck(IDC_CHECK_PRESERVE_ZOOM, ctx.preserveZoomOnResize);
+        setCheck(IDC_CHECK_WRAP_AROUND, ctx.wrapAroundNavigation);
+
         CheckRadioButton(
             hDlg,
             IDC_RADIO_ZOOM_FIT,
@@ -177,6 +192,7 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             ctx.isOsdVisible = (IsDlgButtonChecked(hDlg, IDC_CHECK_SHOW_OSD) == BST_CHECKED);
             ctx.askToDelete = (IsDlgButtonChecked(hDlg, IDC_CHECK_ASK_DELETE) == BST_CHECKED);
             ctx.preserveZoomOnResize = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM) == BST_CHECKED);
+            ctx.wrapAroundNavigation = (IsDlgButtonChecked(hDlg, IDC_CHECK_WRAP_AROUND) == BST_CHECKED);
 
             if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_FIT)) {
                 ctx.defaultZoomMode = DefaultZoomMode::Fit;
