@@ -244,58 +244,68 @@ void ViewerApp::SetWallpaper() {
 
 void ViewerApp::RegisterFileAssociations() {
     wchar_t exePath[MAX_PATH];
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    const DWORD pathLength = GetModuleFileNameW(nullptr, exePath, ARRAYSIZE(exePath));
+    if (pathLength == 0 || pathLength == ARRAYSIZE(exePath)) return;
 
-    std::wstring command = std::wstring(L"\"") + exePath + L"\" \"%1\"";
-    std::wstring progId = L"MinimalImageViewer.Image";
-    std::wstring appName = L"Minimal Image Viewer";
+    const auto setString = [](const std::wstring& key, const wchar_t* name, const std::wstring& value) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), name, REG_SZ, value.c_str(),
+            static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+    };
+    const auto isMissing = [](const std::wstring& key, const wchar_t* name) {
+        DWORD size = 0;
+        return RegGetValueW(HKEY_CLASSES_ROOT, key.c_str(), name, RRF_RT_ANY, nullptr, nullptr, &size) == ERROR_FILE_NOT_FOUND;
+    };
+    const std::wstring command = std::wstring(L"\"") + exePath + L"\" \"%1\"";
+    const std::wstring classesPath = L"Software\\Classes\\";
+    const std::wstring capabilitiesPath = L"Software\\MinimalImageViewer\\Capabilities";
+    const wchar_t* imageProgId = L"MinimalImageViewer.Image";
+    const wchar_t* iconProgId = L"MinimalImageViewer.Icon";
+    const wchar_t* appName = L"Minimal Image Viewer";
 
-    HKEY hKey;
-
-    // Register base ProgID
-    std::wstring progIdPath = L"Software\\Classes\\" + progId;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, progIdPath.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        RegSetValueExW(hKey, L"", 0, REG_SZ, reinterpret_cast<const BYTE*>(appName.c_str()), static_cast<DWORD>((appName.length() + 1) * sizeof(wchar_t)));
-        RegCloseKey(hKey);
+    for (const auto* progId : {imageProgId, iconProgId}) {
+        const std::wstring progIdPath = classesPath + progId;
+        setString(progIdPath, nullptr, appName);
+        setString(progIdPath + L"\\shell\\open\\command", nullptr, command);
+        // Explorer can show the image thumbnail without the viewer's badge.
+        setString(progIdPath, L"TypeOverlay", L"");
     }
-    std::wstring commandPath = progIdPath + L"\\shell\\open\\command";
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, commandPath.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        RegSetValueExW(hKey, L"", 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()), static_cast<DWORD>((command.length() + 1) * sizeof(wchar_t)));
-        RegCloseKey(hKey);
-    }
+    // Like Windows' icofile association, take the icon from the file itself.
+    setString(classesPath + iconProgId + L"\\DefaultIcon", nullptr, L"%1");
 
-    // Register app capabilities
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\MinimalImageViewer\\Capabilities", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        RegSetValueExW(hKey, L"ApplicationName", 0, REG_SZ, reinterpret_cast<const BYTE*>(appName.c_str()), static_cast<DWORD>((appName.length() + 1) * sizeof(wchar_t)));
-        RegSetValueExW(hKey, L"ApplicationDescription", 0, REG_SZ, reinterpret_cast<const BYTE*>(appName.c_str()), static_cast<DWORD>((appName.length() + 1) * sizeof(wchar_t)));
-        RegCloseKey(hKey);
-    }
+    setString(capabilitiesPath, L"ApplicationName", appName);
+    setString(capabilitiesPath, L"ApplicationDescription", appName);
+    const std::wstring fileAssociationsPath = capabilitiesPath + L"\\FileAssociations";
+    const wchar_t* thumbnailHandler = L"\\ShellEx\\{E357FCCD-A995-4576-B01F-234630154E96}";
+    const wchar_t* photoThumbnailProvider = L"{C7657C4A-9F68-40FA-A4DF-96BC08EB3551}";
+    const struct {
+        const wchar_t* extension;
+        bool usesWic;
+    } formats[] = {
+        {L".jpg", true}, {L".jpeg", true}, {L".png", true}, {L".bmp", true},
+        {L".gif", true}, {L".tiff", true}, {L".tif", true}, {L".ico", true},
+        {L".webp", true}, {L".heic", true}, {L".heif", true}, {L".avif", true},
+        {L".cr2", true}, {L".cr3", true}, {L".nef", true}, {L".dng", true},
+        {L".arw", true}, {L".orf", true}, {L".rw2", true},
+        {L".svg", false}, {L".qoi", false}, {L".hdr", false}
+    };
 
-    // Register FileAssociations 
-    const wchar_t* exts[] = { L".jpg", L".jpeg", L".png", L".bmp", L".gif", L".webp", L".heic", L".heif", L".avif", L".svg", L".qoi", L".hdr", L".tiff", L".tif", L".ico" };
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\MinimalImageViewer\\Capabilities\\FileAssociations", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        for (const auto& ext : exts) {
-            RegSetValueExW(hKey, ext, 0, REG_SZ, reinterpret_cast<const BYTE*>(progId.c_str()), static_cast<DWORD>((progId.length() + 1) * sizeof(wchar_t)));
+    for (const auto& [ext, usesWic] : formats) {
+        const auto* progId = wcscmp(ext, L".ico") == 0 ? iconProgId : imageProgId;
+        setString(fileAssociationsPath, ext, progId);
+        const std::wstring extensionPath = classesPath + ext;
+        setString(extensionPath + L"\\OpenWithProgids", progId, L"");
+
+        if (isMissing(ext, L"PerceivedType")) {
+            setString(extensionPath, L"PerceivedType", L"image");
         }
-        RegCloseKey(hKey);
-    }
-
-    // Register in Windows RegisteredApplications 
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        std::wstring capPath = L"Software\\MinimalImageViewer\\Capabilities";
-        RegSetValueExW(hKey, L"MinimalImageViewer", 0, REG_SZ, reinterpret_cast<const BYTE*>(capPath.c_str()), static_cast<DWORD>((capPath.length() + 1) * sizeof(wchar_t)));
-        RegCloseKey(hKey);
-    }
-
-    // Inject into OpenWithProgids for each extension for context menu
-    for (const auto& ext : exts) {
-        std::wstring extKey = L"Software\\Classes\\" + std::wstring(ext) + L"\\OpenWithProgids";
-        if (RegCreateKeyExW(HKEY_CURRENT_USER, extKey.c_str(), 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-            RegSetValueExW(hKey, progId.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(L""), sizeof(L""));
-            RegCloseKey(hKey);
+        // Register the Windows WIC provider as an extension fallback. Keeping it
+        // off the viewer's ProgIDs lets installed format-specific handlers take precedence.
+        const std::wstring systemHandler = std::wstring(L"SystemFileAssociations\\") + ext + thumbnailHandler;
+        if (usesWic && isMissing(systemHandler, nullptr) && isMissing(std::wstring(ext) + thumbnailHandler, nullptr)) {
+            setString(classesPath + systemHandler, nullptr, photoThumbnailProvider);
         }
     }
 
-    // Notify shell
+    setString(L"Software\\RegisteredApplications", L"MinimalImageViewer", capabilitiesPath);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 }

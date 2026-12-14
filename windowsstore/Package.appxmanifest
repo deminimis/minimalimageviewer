@@ -1,0 +1,90 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:uap18="http://schemas.microsoft.com/appx/manifest/uap/windows10/18"
+  IgnorableNamespaces="uap com desktop2 rescap uap18">
+
+  <Identity
+    Name="Deminimis.MinimalImageViewer"
+    Publisher="CN=8A3AF7F7-A4A4-4C5E-8D57-58F683308F46"
+    Version="2.0.6.0" />
+
+  <Properties>
+    <DisplayName>Minimal Image Viewer</DisplayName>
+    <PublisherDisplayName>Deminimis</PublisherDisplayName>
+    <Logo>Images\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.0.0" MaxVersionTested="10.0.0.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.14393.0" MaxVersionTested="10.0.14393.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="x-generate"/>
+  </Resources>
+
+  <Applications>
+    <Application Id="App"
+      Executable="$targetnametoken$.exe"
+      EntryPoint="$targetentrypoint$" uap18:TrustLevel="mediumIL">
+      <uap:VisualElements
+        DisplayName="Minimal Image Viewer"
+        Description="The most lightweight image viewer for Windows, supporting a wide range of image formats."
+        BackgroundColor="transparent"
+        Square150x150Logo="Images\Square150x150Logo.png"
+        Square44x44Logo="Images\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Images\Wide310x150Logo.png"  Square71x71Logo="Images\SmallTile.png" Square310x310Logo="Images\LargeTile.png"/>
+        <uap:SplashScreen Image="Images\SplashScreen.png" />
+      </uap:VisualElements>
+		
+		<Extensions>
+			<uap:Extension Category="windows.fileTypeAssociation">
+				<uap:FileTypeAssociation Name="minimalimageviewer">
+					<uap:SupportedFileTypes>
+						<uap:FileType>.jpg</uap:FileType>
+						<uap:FileType>.jpeg</uap:FileType>
+						<uap:FileType>.png</uap:FileType>
+						<uap:FileType>.bmp</uap:FileType>
+						<uap:FileType>.gif</uap:FileType>
+						<uap:FileType>.webp</uap:FileType>
+						<uap:FileType>.heic</uap:FileType>
+						<uap:FileType>.heif</uap:FileType>
+						<uap:FileType>.avif</uap:FileType>
+						<uap:FileType>.svg</uap:FileType>
+						<uap:FileType>.qoi</uap:FileType>
+						<uap:FileType>.hdr</uap:FileType>
+						<uap:FileType>.tiff</uap:FileType>
+						<uap:FileType>.tif</uap:FileType>
+					</uap:SupportedFileTypes>
+				</uap:FileTypeAssociation>
+			</uap:Extension>
+			<uap:Extension Category="windows.fileTypeAssociation">
+				<uap:FileTypeAssociation Name="minimalimageviewerico">
+					<uap:SupportedFileTypes>
+						<uap:FileType>.ico</uap:FileType>
+					</uap:SupportedFileTypes>
+					<desktop2:ThumbnailHandler Clsid="27B66035-ED9C-437C-A09B-CE061452411D" />
+				</uap:FileTypeAssociation>
+			</uap:Extension>
+			<com:Extension Category="windows.comServer">
+				<com:ComServer>
+					<com:SurrogateServer DisplayName="Minimal Image Viewer ICO thumbnails">
+						<com:Class Id="27B66035-ED9C-437C-A09B-CE061452411D" Path="IcoThumbnailProvider\IcoThumbnailProvider.dll" ThreadingModel="STA" />
+					</com:SurrogateServer>
+				</com:ComServer>
+			</com:Extension>
+		</Extensions>
+		
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

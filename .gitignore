@@ -17,7 +17,12 @@ build/
 # ===========================
 # Windows Store
 # ===========================
-windowsstore/
+windowsstore/*
+!windowsstore/Package.appxmanifest
+!windowsstore/windowsstore.wapproj
+!windowsstore/IcoThumbnailProvider.cpp
+!windowsstore/IcoThumbnailProvider.def
+!windowsstore/IcoThumbnailProvider.vcxproj
 
 # ===========================
 # C++ Rules
