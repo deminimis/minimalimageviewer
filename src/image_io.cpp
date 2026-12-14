@@ -4,6 +4,9 @@
 #include <shlwapi.h> 
 #include <filesystem>
 #include <propkey.h>
+#include <xmllite.h>
+
+#pragma comment(lib, "xmllite.lib")
 
 #pragma warning(push)
 #pragma warning(disable : 4996) // Suppress 'fopen' unsafe error
@@ -21,7 +24,80 @@
 
 #pragma warning(pop)
 
+static constexpr DWORD MAX_SVG_FILE_SIZE = 10 * 1024 * 1024;
 
+static bool HasOnlyLocalSvgUrls(const wchar_t* value) {
+    while (const wchar_t* url = StrStrIW(value, L"url(")) {
+        value = url + 4;
+        value += wcsspn(value, L" \t\r\n");
+        if (*value == L'\'' || *value == L'"') ++value;
+        if (*value != L'#') return false;
+    }
+    return true;
+}
+
+static bool ValidateSvg(const FastByteBuffer& data) {
+    ComPtr<IStream> stream = SHCreateMemStream(data.data(), static_cast<UINT>(data.size()));
+    ComPtr<IXmlReader> reader;
+    if (!stream || FAILED(CreateXmlReader(IID_PPV_ARGS(&reader), nullptr)) ||
+        FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
+        FAILED(reader->SetInput(stream.Get()))) {
+        return false;
+    }
+
+    // Check parsed names and values so XML encodings, references, and namespace
+    // prefixes are handled without matching the URLs in xmlns declarations.
+    bool hasRoot = false;
+    XmlNodeType node;
+    HRESULT hr;
+    while ((hr = reader->Read(&node)) == S_OK) {
+        if (node == XmlNodeType_ProcessingInstruction) return false;
+        if (node != XmlNodeType_Element) continue;
+
+        const wchar_t* name;
+        if (FAILED(reader->GetLocalName(&name, nullptr))) return false;
+        if (!hasRoot) {
+            if (wcscmp(name, L"svg") != 0) return false;
+            hasRoot = true;
+        }
+        if (_wcsicmp(name, L"script") == 0 || _wcsicmp(name, L"foreignObject") == 0) return false;
+        const bool isImage = wcscmp(name, L"image") == 0;
+
+        HRESULT attrHr = reader->MoveToFirstAttribute();
+        for (; attrHr == S_OK; attrHr = reader->MoveToNextAttribute()) {
+            const wchar_t* attr;
+            const wchar_t* prefix;
+            if (FAILED(reader->GetLocalName(&attr, nullptr)) ||
+                FAILED(reader->GetPrefix(&prefix, nullptr))) return false;
+            if (wcscmp(prefix, L"xmlns") == 0) continue;
+            if (wcscmp(prefix, L"xml") == 0 && wcscmp(attr, L"base") == 0) return false;
+
+            const bool isHref = _wcsicmp(attr, L"href") == 0;
+            const bool isLink = isHref || _wcsicmp(attr, L"src") == 0;
+            const bool canContainUrl = _wcsicmp(attr, L"style") == 0 || _wcsicmp(attr, L"fill") == 0 ||
+                _wcsicmp(attr, L"stroke") == 0 || _wcsicmp(attr, L"clip-path") == 0;
+            if (!isLink && !canContainUrl) continue;
+
+            const wchar_t* value;
+            if (FAILED(reader->GetValue(&value, nullptr))) return false;
+            if (isLink) {
+                value += wcsspn(value, L" \t\r\n");
+                if (*value == L'\0' || *value == L'#') continue;
+                // Direct2D supports embedded base64 raster images in image hrefs.
+                if (isImage && isHref && _wcsnicmp(value, L"data:", 5) == 0) {
+                    const wchar_t* comma = wcschr(value, L',');
+                    constexpr size_t base64SuffixLength = 7; // ";base64"
+                    if (comma && comma - value >= 5 + base64SuffixLength &&
+                        _wcsnicmp(comma - base64SuffixLength, L";base64", base64SuffixLength) == 0) continue;
+                }
+                return false;
+            }
+            if (!HasOnlyLocalSvgUrls(value)) return false;
+        }
+        if (FAILED(attrHr) || FAILED(reader->MoveToElement())) return false;
+    }
+    return hr == S_FALSE && hasRoot;
+}
 
 static bool IsImageFile(const wchar_t* filePath) {
     return PathMatchSpecW(filePath,
@@ -109,12 +185,16 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         // Check before touching the disk
         if (!IsSequenceValid(mySeqId)) return;
 
+        const wchar_t* ext = PathFindExtensionW(filePath.c_str());
+        const bool isSvg = ext && _wcsicmp(ext, L".svg") == 0;
+        const DWORD maxFileSize = isSvg ? MAX_SVG_FILE_SIZE : 1024 * 1024 * 1024;
+
         // Read entire file to avoid locking
         wil::unique_hfile hFile(CreateFileW(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL));
         if (!hFile) { PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId); return; }
 
         LARGE_INTEGER size;
-        if (!GetFileSizeEx(hFile.get(), &size) || size.HighPart != 0 || size.LowPart == 0 || size.LowPart > 1024 * 1024 * 1024) { // Cap at 1GB for safety
+        if (!GetFileSizeEx(hFile.get(), &size) || size.HighPart != 0 || size.LowPart == 0 || size.LowPart > maxFileSize) {
             PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId); return;
         }
 
@@ -135,9 +215,14 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         // Final check 
         if (!IsSequenceValid(mySeqId)) return;
 
-        const wchar_t* ext = PathFindExtensionW(filePath.c_str());
-        if (ext && _wcsicmp(ext, L".svg") == 0) {
+        if (isSvg) {
+            const bool validSvg = ValidateSvg(rawData);
             std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+            if (!IsSequenceValid(mySeqId)) return;
+            if (!validSvg) {
+                PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId);
+                return;
+            }
             m_ctx.stagedSvgData = std::move(rawData);
             PostMessage(m_ctx.hWnd, WM_APP_IMAGE_READY, 1, (LPARAM)mySeqId);
             return;
