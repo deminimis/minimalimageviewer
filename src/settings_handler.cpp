@@ -29,7 +29,8 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     g_languageOverride = getInt(L"Settings", L"LanguageOverride", -1);
 
     int bgChoice = getInt(L"Settings", L"BackgroundColor", 0);
-    m_ctx.bgColor = static_cast<BackgroundColor>((bgChoice < 0 || bgChoice > 3) ? 0 : bgChoice);
+    m_ctx.bgColor = (bgChoice < 0 || bgChoice > static_cast<int>(BackgroundColor::TransparentDark))
+        ? BackgroundColor::Grey : static_cast<BackgroundColor>(bgChoice);
 
     int zoomChoice = getInt(L"Settings", L"DefaultZoomMode", 0);
     m_ctx.defaultZoomMode = static_cast<DefaultZoomMode>((zoomChoice < 0 || zoomChoice > 1) ? 0 : zoomChoice);

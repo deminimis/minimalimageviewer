@@ -31,8 +31,8 @@ void ViewerApp::SetZoomLevel(float zoom) {
 }
 
 void ViewerApp::UpdateTitleBarTheme(HWND hWnd, BackgroundColor bgColor) {
-    // black/grey background triggers dark mode
-    BOOL useDarkMode = (bgColor == BackgroundColor::Black || bgColor == BackgroundColor::Grey) ? TRUE : FALSE;
+    BOOL useDarkMode = bgColor == BackgroundColor::Black || bgColor == BackgroundColor::Grey ||
+        bgColor == BackgroundColor::TransparentDark;
     DwmSetWindowAttribute(hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDarkMode, sizeof(useDarkMode));
 }
 

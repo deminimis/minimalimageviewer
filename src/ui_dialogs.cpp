@@ -12,6 +12,12 @@ T* GetAppFromDialog(HWND hDlg, UINT message, LPARAM lParam) {
     return reinterpret_cast<T*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
 }
 
+// In BackgroundColor order.
+static constexpr int backgroundRadioIds[] = {
+    IDC_RADIO_BG_GREY, IDC_RADIO_BG_BLACK, IDC_RADIO_BG_WHITE,
+    IDC_RADIO_BG_TRANSPARENT, IDC_RADIO_BG_TRANSPARENT_DARK
+};
+
 static void ApplyPreferencesTranslations(HWND hDlg) {
     SetWindowTextW(hDlg, Tr(StrId::PreferencesTitle));
 
@@ -20,6 +26,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_BLACK, Tr(StrId::Black));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_WHITE, Tr(StrId::White));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_TRANSPARENT, Tr(StrId::Transparent));
+    SetDlgItemTextW(hDlg, IDC_RADIO_BG_TRANSPARENT_DARK, Tr(StrId::TransparentDark));
 
     SetDlgItemTextW(hDlg, IDC_STATIC_APP_GROUP, Tr(StrId::ApplicationSettings));
     SetDlgItemTextW(hDlg, IDC_CHECK_ALWAYS_ON_TOP, Tr(StrId::AlwaysOnTop));
@@ -59,14 +66,15 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
     switch (message) {
     case WM_INITDIALOG: {
         pApp->UpdateTitleBarTheme(hDlg, ctx.bgColor);
-        if (ctx.bgColor == BackgroundColor::Black || ctx.bgColor == BackgroundColor::Grey) {
+        if (ctx.bgColor == BackgroundColor::Black || ctx.bgColor == BackgroundColor::Grey ||
+            ctx.bgColor == BackgroundColor::TransparentDark) {
             if (!ctx.darkBrush) ctx.darkBrush.reset(CreateSolidBrush(RGB(32, 32, 32)));
         }
         else {
             ctx.darkBrush.reset();
         }
 
-        int bgRadio = IDC_RADIO_BG_GREY + static_cast<int>(ctx.bgColor);
+        CheckDlgButton(hDlg, backgroundRadioIds[static_cast<int>(ctx.bgColor)], BST_CHECKED);
         CheckRadioButton(
             hDlg,
             IDC_RADIO_ZOOM_FIT,
@@ -134,9 +142,14 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
 
         switch (LOWORD(wParam)) {
         case IDOK: {
-            for (int id = IDC_RADIO_BG_GREY; id <= IDC_RADIO_BG_TRANSPARENT; ++id) {
-                if (IsDlgButtonChecked(hDlg, id)) {
-                    ctx.bgColor = static_cast<BackgroundColor>(id - IDC_RADIO_BG_GREY);
+            for (size_t i = 0; i < ARRAYSIZE(backgroundRadioIds); ++i) {
+                if (IsDlgButtonChecked(hDlg, backgroundRadioIds[i]) == BST_CHECKED) {
+                    auto bgColor = static_cast<BackgroundColor>(i);
+                    if (bgColor != ctx.bgColor) {
+                        ctx.bgColor = bgColor;
+                        ctx.checkerboardBrush.Reset();
+                    }
+                    break;
                 }
             }
 

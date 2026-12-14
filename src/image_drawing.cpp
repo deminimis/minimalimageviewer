@@ -119,15 +119,18 @@ void ViewerApp::CreateDeviceResources() {
         }
     }
 
-    if (m_ctx.bgColor == BackgroundColor::Transparent) {
+    const bool darkCheckerboard = m_ctx.bgColor == BackgroundColor::TransparentDark;
+    if (m_ctx.bgColor == BackgroundColor::Transparent || darkCheckerboard) {
         if (!m_ctx.checkerboardBrush && m_ctx.renderTarget) {
+            const UINT32 lightSquare = darkCheckerboard ? 0xFF2D3236 : 0xFFCCCCCC;
+            const UINT32 darkSquare = darkCheckerboard ? 0xFF1D2124 : 0xFF999999;
             const int dim = 8;
             const int w = dim * 2; const int h = dim * 2;
             std::vector<UINT32> pixels(w * h);
             for (int y = 0; y < h; ++y) {
                 for (int x = 0; x < w; ++x) {
                     bool isLight = ((x / dim) % 2) == ((y / dim) % 2);
-                    pixels[y * w + x] = isLight ? 0xFFCCCCCC : 0xFF999999;
+                    pixels[y * w + x] = isLight ? lightSquare : darkSquare;
                 }
             }
             ComPtr<ID2D1Bitmap> checkerboardBitmap;
@@ -225,7 +228,7 @@ void ViewerApp::Render() {
     if (!m_ctx.renderTarget) return;
 
     m_ctx.renderTarget->BeginDraw();
-    if (m_ctx.bgColor == BackgroundColor::Transparent && m_ctx.checkerboardBrush) {
+    if (m_ctx.checkerboardBrush) {
         D2D1_SIZE_F rtSize = m_ctx.renderTarget->GetSize();
         m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
         m_ctx.renderTarget->FillRectangle(D2D1::RectF(0, 0, rtSize.width, rtSize.height), m_ctx.checkerboardBrush.Get());

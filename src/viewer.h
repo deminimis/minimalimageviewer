@@ -78,7 +78,8 @@ enum class BackgroundColor {
     Grey = 0,
     Black = 1,
     White = 2,
-    Transparent = 3
+    Transparent = 3,
+    TransparentDark = 4
 };
 
 enum class SortCriteria {
