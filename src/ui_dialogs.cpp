@@ -78,6 +78,10 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
 
         ApplyPreferencesTranslations(hDlg);
 
+        const bool singleInstance = pApp->ReadSingleInstanceSetting();
+        CheckDlgButton(hDlg, IDC_CHECK_SINGLE_INSTANCE, singleInstance ? BST_CHECKED : BST_UNCHECKED);
+        SetWindowLongPtr(hDlg, DWLP_USER, singleInstance);
+
         HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_LANGUAGE);
         SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)Tr(StrId::SystemDefault));
         const wchar_t* langs[] = {
@@ -139,7 +143,6 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             ctx.alwaysOnTop = (IsDlgButtonChecked(hDlg, IDC_CHECK_ALWAYS_ON_TOP) == BST_CHECKED);
             const bool newStartFullScreen = (IsDlgButtonChecked(hDlg, IDC_CHECK_START_FULLSCREEN) == BST_CHECKED);
             ctx.startFullScreen = newStartFullScreen;
-            ctx.enforceSingleInstance = (IsDlgButtonChecked(hDlg, IDC_CHECK_SINGLE_INSTANCE) == BST_CHECKED);
 
             bool newAutoRefresh = (IsDlgButtonChecked(hDlg, IDC_CHECK_AUTO_REFRESH) == BST_CHECKED);
             if (newAutoRefresh != ctx.isAutoRefresh) {
@@ -200,11 +203,16 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
                 GetWindowPlacement(ctx.hWnd, &ctx.windowPlacement);
             }
 
+            // Only save an explicit change; another window may have updated this setting.
+            const bool singleInstance = IsDlgButtonChecked(hDlg, IDC_CHECK_SINGLE_INSTANCE) == BST_CHECKED;
+            if (singleInstance != (GetWindowLongPtr(hDlg, DWLP_USER) != 0)) {
+                pApp->WriteSingleInstanceSetting(singleInstance);
+            }
+
             pApp->WriteSettings(
                 ctx.settingsPath,
                 ctx.windowPlacement,
                 ctx.startFullScreen,
-                ctx.enforceSingleInstance,
                 ctx.alwaysOnTop
             );
 
@@ -325,7 +333,7 @@ INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARA
                     ctx.windowPlacement.length = sizeof(WINDOWPLACEMENT);
                     GetWindowPlacement(ctx.hWnd, &ctx.windowPlacement);
                 }
-                pApp->WriteSettings(ctx.settingsPath, ctx.windowPlacement, ctx.startFullScreen, ctx.enforceSingleInstance, ctx.alwaysOnTop);
+                pApp->WriteSettings(ctx.settingsPath, ctx.windowPlacement, ctx.startFullScreen, ctx.alwaysOnTop);
 
                 SetDlgItemTextW(hDlg, IDOK, L"Applied!");
                 SetTimer(hDlg, KEYBINDING_TIMER_ID, 1500, nullptr);

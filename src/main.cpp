@@ -75,10 +75,10 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
         }
     }
 
-    ReadSettings(m_ctx.settingsPath, m_ctx.windowPlacement, m_ctx.startFullScreen, m_ctx.enforceSingleInstance, m_ctx.alwaysOnTop);
+    ReadSettings(m_ctx.settingsPath, m_ctx.windowPlacement, m_ctx.startFullScreen, m_ctx.alwaysOnTop);
     float sysDpiScale = GetDpiForSystem() / 96.0f;
 
-    if (m_ctx.enforceSingleInstance) {
+    if (ReadSingleInstanceSetting()) {
         HWND existingWnd = FindWindowW(L"MinimalImageViewer", nullptr);
         if (existingWnd) {
             SetForegroundWindow(existingWnd);

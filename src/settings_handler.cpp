@@ -3,12 +3,19 @@
 
 
 
-void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool& fullscreen, bool& singleInstance, bool& alwaysOnTop) {
+bool ViewerApp::ReadSingleInstanceSetting() const {
+    return GetPrivateProfileIntW(L"Settings", L"EnforceSingleInstance", 1, m_ctx.settingsPath.c_str()) == 1;
+}
+
+void ViewerApp::WriteSingleInstanceSetting(bool enabled) {
+    WritePrivateProfileStringW(L"Settings", L"EnforceSingleInstance", enabled ? L"1" : L"0", m_ctx.settingsPath.c_str());
+}
+
+void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool& fullscreen, bool& alwaysOnTop) {
     auto getInt = [&](LPCWSTR sec, LPCWSTR key, int def) { return GetPrivateProfileIntW(sec, key, def, path.c_str());
         };
 
     fullscreen = getInt(L"Settings", L"StartFullScreen", 0) == 1;
-    singleInstance = getInt(L"Settings", L"EnforceSingleInstance", 1) == 1;
     m_ctx.alwaysOnTop = getInt(L"Settings", L"AlwaysOnTop", 0) == 1;
     m_ctx.smoothScaling = getInt(L"Settings", L"SmoothScaling", 1) == 1;
     m_ctx.enableFadeAnimation = getInt(L"Settings", L"EnableFadeAnimation", 1) == 1;
@@ -61,13 +68,12 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     }
 }
 
-void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& wp, bool fullscreen, bool singleInstance, bool alwaysOnTop) {
+void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& wp, bool fullscreen, bool alwaysOnTop) {
     auto writeInt = [&](LPCWSTR section, LPCWSTR key, int val) {
         WritePrivateProfileStringW(section, key, std::to_wstring(val).c_str(), path.c_str());
         };
 
     writeInt(L"Settings", L"StartFullScreen", fullscreen ? 1 : 0);
-    writeInt(L"Settings", L"EnforceSingleInstance", singleInstance ? 1 : 0);
     writeInt(L"Settings", L"AlwaysOnTop", alwaysOnTop ? 1 : 0);
     writeInt(L"Settings", L"SmoothScaling", m_ctx.smoothScaling ? 1 : 0);
     writeInt(L"Settings", L"EnableFadeAnimation", m_ctx.enableFadeAnimation ? 1 : 0);

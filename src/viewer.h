@@ -207,7 +207,6 @@ struct AppContext {
     std::wstring currentFilePathOverride;
     UINT currentOrientation = 1;
     bool startFullScreen = false;
-    bool enforceSingleInstance = true;
     bool alwaysOnTop = false;
     bool isDraggingImage = false;
     bool rightClickScrolled = false; 
@@ -404,8 +403,10 @@ public:
     void ConvertWindowToImagePoint(POINT pt, float& localX, float& localY);
     void ConvertImageToWindowPoint(float localX, float localY, POINT& pt);
     void UpdateTitleBarTheme(HWND hWnd, BackgroundColor bgColor);
-    void ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool& fullscreen, bool& singleInstance, bool& alwaysOnTop);
-    void WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& wp, bool fullscreen, bool singleInstance, bool alwaysOnTop);
+    bool ReadSingleInstanceSetting() const;
+    void WriteSingleInstanceSetting(bool enabled);
+    void ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool& fullscreen, bool& alwaysOnTop);
+    void WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& wp, bool fullscreen, bool alwaysOnTop);
     HRESULT CreateDecoderFromFile(const wchar_t* filePath, IWICBitmapDecoder** ppDecoder);
     void RegisterFileAssociations();
     // Dialog Callbacks
