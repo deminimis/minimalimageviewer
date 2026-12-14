@@ -1,19 +1,47 @@
 ﻿#include "viewer.h"
 #include <memory>
 #include <algorithm>
+#include <cstdlib>
 #include <shlwapi.h> 
 #include <filesystem>
+#include <new>
 #include <propkey.h>
 #include <xmllite.h>
 
 #pragma comment(lib, "xmllite.lib")
+
+// Limit individual full-size pixel buffers. WIC previews and Deep Zoom use
+// their existing sizing rules.
+static constexpr uint64_t MAX_FULL_RASTER_BUFFER_BYTES = 256ull * 1024 * 1024;
+
+struct Packed32BitLayout {
+    UINT stride;
+    UINT bytes;
+};
+
+static Packed32BitLayout GetPacked32BitLayout(UINT width, UINT height) {
+    constexpr uint64_t bytesPerPixel = 4;
+    const uint64_t pixels = static_cast<uint64_t>(width) * height;
+    if (pixels == 0 || pixels > MAX_FULL_RASTER_BUFFER_BYTES / bytesPerPixel) return {};
+
+    // The byte limit fits in size_t and WIC's UINT stride and buffer arguments.
+    return { static_cast<UINT>(width * bytesPerPixel), static_cast<UINT>(pixels * bytesPerPixel) };
+}
+
+static void* AllocateQoiBuffer(size_t size) {
+    return size <= MAX_FULL_RASTER_BUFFER_BYTES ? std::malloc(size) : nullptr;
+}
 
 #pragma warning(push)
 #pragma warning(disable : 4996) // Suppress 'fopen' unsafe error
 #pragma warning(disable : 4267) // Suppress size_t to int conversion warning
 
 #define QOI_IMPLEMENTATION
+#define QOI_MALLOC AllocateQoiBuffer
+#define QOI_FREE free
 #include "qoi.h"
+#undef QOI_MALLOC
+#undef QOI_FREE
 
 // stb_image is used only for Radiance HDR (.hdr) float decoding
 
@@ -248,9 +276,16 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         if (preloadedConverter) {
             UINT width = 0, height = 0;
             if (SUCCEEDED(preloadedConverter->GetSize(&width, &height))) {
-                std::vector<BYTE> pixels(width * height * 4);
-                if (SUCCEEDED(preloadedConverter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data()))) {
+                const auto layout = GetPacked32BitLayout(width, height);
+                std::vector<BYTE> pixels;
+                try {
+                    pixels.resize(layout.bytes);
+                } catch (const std::bad_alloc&) {
+                    // The regular loader handles large still images without this buffer.
+                }
+                if (!pixels.empty() && SUCCEEDED(preloadedConverter->CopyPixels(nullptr, layout.stride, layout.bytes, pixels.data()))) {
                     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+                    if (!IsSequenceValid(mySeqId)) return;
                     m_ctx.stagedFrames.push_back(std::move(pixels));
                     m_ctx.stagedDelays.push_back(100);
                     m_ctx.stagedWidth = width;
@@ -285,20 +320,11 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
             qoi_desc desc;
             void* pixels = qoi_decode(rawData.data(), static_cast<int>(rawData.size()), &desc, 4);
             if (pixels) {
+                const auto layout = GetPacked32BitLayout(desc.width, desc.height);
                 ComPtr<IWICBitmap> qoiBmp;
-                if (SUCCEEDED(localFactory->CreateBitmap(desc.width, desc.height, GUID_WICPixelFormat32bppRGBA, WICBitmapCacheOnLoad, &qoiBmp))) {
-                    WICRect rc = { 0, 0, (INT)desc.width, (INT)desc.height };
-                    ComPtr<IWICBitmapLock> lock;
-                    if (SUCCEEDED(qoiBmp->Lock(&rc, WICBitmapLockWrite, &lock))) {
-                        UINT cbStride = 0, cbBufferSize = 0;
-                        BYTE* pbBuffer = nullptr;
-                        lock->GetStride(&cbStride);
-                        lock->GetDataPointer(&cbBufferSize, &pbBuffer);
-                        if (pbBuffer) {
-                            memcpy(pbBuffer, pixels, desc.width * desc.height * 4);
-                        }
-                    }
-
+                if (layout.bytes != 0 && SUCCEEDED(localFactory->CreateBitmapFromMemory(
+                    desc.width, desc.height, GUID_WICPixelFormat32bppRGBA, layout.stride, layout.bytes,
+                    static_cast<BYTE*>(pixels), &qoiBmp))) {
                     ComPtr<IWICBitmapSource> sourceToCache = qoiBmp;
                     bool downscaled = false;
                     float ratio = 1.0f;
@@ -517,7 +543,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         auto RunStbFallback = [&]() {
             int w = 0, h = 0, comp = 0;
 
-            if (!stbi_info_from_memory(rawData.data(), static_cast<int>(rawData.size()), &w, &h, &comp) || w <= 0 || h <= 0) {
+            if (!stbi_info_from_memory(rawData.data(), static_cast<int>(rawData.size()), &w, &h, &comp) ||
+                w <= 0 || h <= 0 || GetPacked32BitLayout(static_cast<UINT>(w), static_cast<UINT>(h)).bytes == 0) {
                 PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId);
                 return;
             }
@@ -528,20 +555,11 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                 return;
             }
 
+            const auto layout = GetPacked32BitLayout(static_cast<UINT>(w), static_cast<UINT>(h));
             ComPtr<IWICBitmap> bmp;
-            if (SUCCEEDED(localFactory->CreateBitmap((UINT)w, (UINT)h, GUID_WICPixelFormat32bppRGBA, WICBitmapCacheOnLoad, &bmp))) {
-                WICRect rc = { 0, 0, w, h };
-                ComPtr<IWICBitmapLock> lock;
-                if (SUCCEEDED(bmp->Lock(&rc, WICBitmapLockWrite, &lock))) {
-                    UINT stride = 0, size = 0;
-                    BYTE* dest = nullptr;
-                    lock->GetStride(&stride);
-                    lock->GetDataPointer(&size, &dest);
-                    if (dest) {
-                        memcpy(dest, pixels, (size_t)w * h * 4);
-                    }
-                }
-
+            if (layout.bytes != 0 && SUCCEEDED(localFactory->CreateBitmapFromMemory(
+                static_cast<UINT>(w), static_cast<UINT>(h), GUID_WICPixelFormat32bppRGBA,
+                layout.stride, layout.bytes, pixels, &bmp))) {
                 ComPtr<IWICBitmapSource> sourceToCache = bmp;
                 bool downscaled = false;
                 float ratio = 1.0f;
@@ -754,10 +772,12 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
 
         for (UINT i = 0; i < frameCount; ++i) {
             ComPtr<IWICBitmapFrameDecode> frame;
-            if (FAILED(decoder->GetFrame(i, &frame))) continue;
-
             UINT frameWidth = 0, frameHeight = 0;
-            frame->GetSize(&frameWidth, &frameHeight);
+            if (FAILED(decoder->GetFrame(i, &frame)) || FAILED(frame->GetSize(&frameWidth, &frameHeight)) ||
+                GetPacked32BitLayout(frameWidth, frameHeight).bytes == 0) {
+                PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId);
+                return;
+            }
             if (canvasWidth == 0 || canvasHeight == 0) {
                 canvasWidth = frameWidth; canvasHeight = frameHeight;
             }
@@ -915,6 +935,21 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
             CreateDeviceResources();
         }
         else if (!m_ctx.stagedFrameMetadata.empty()) {
+            const auto canvas = GetPacked32BitLayout(m_ctx.stagedWidth, m_ctx.stagedHeight);
+            if (canvas.bytes == 0) {
+                FinalizeImageLoad(false, -1);
+                return;
+            }
+            try {
+                m_ctx.animationCanvas.assign(canvas.bytes, 0);
+                m_ctx.animationCanvasPrev.assign(canvas.bytes, 0);
+            } catch (const std::bad_alloc&) {
+                std::vector<BYTE>().swap(m_ctx.animationCanvas);
+                std::vector<BYTE>().swap(m_ctx.animationCanvasPrev);
+                FinalizeImageLoad(false, -1);
+                return;
+            }
+
             bool animated = m_ctx.stagedFrameMetadata.size() > 1;
             if (m_ctx.originalContainerFormat == GUID_ContainerFormatTiff ||
                 m_ctx.originalContainerFormat == GUID_ContainerFormatIco) {
@@ -937,9 +972,6 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
             }
 
             m_ctx.lastCompositedFrame = -1;
-            UINT canvasSize = m_ctx.stagedWidth * m_ctx.stagedHeight * 4;
-            m_ctx.animationCanvas.assign(canvasSize, 0);
-            m_ctx.animationCanvasPrev.assign(canvasSize, 0);
             m_ctx.currentAnimatedConverter = nullptr;
 
             m_ctx.currentAnimationFrame = 0;
@@ -1127,9 +1159,11 @@ void ViewerApp::StartPreloading() {
 ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex) {
     if (!m_ctx.animationDecoder || targetIndex >= m_ctx.animationFrameMetadata.size()) return nullptr;
 
-    UINT canvasWidth = m_ctx.originalWidth;
-    UINT canvasHeight = m_ctx.originalHeight;
-    UINT canvasStride = canvasWidth * 4;
+    const UINT canvasWidth = m_ctx.originalWidth;
+    const UINT canvasHeight = m_ctx.originalHeight;
+    const auto canvas = GetPacked32BitLayout(canvasWidth, canvasHeight);
+    if (canvas.bytes == 0 || m_ctx.animationCanvas.size() != canvas.bytes ||
+        m_ctx.animationCanvasPrev.size() != canvas.bytes) return nullptr;
 
     // GIF rendering sequence
     UINT startIndex = m_ctx.lastCompositedFrame + 1;
@@ -1141,19 +1175,15 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
 
     for (UINT i = startIndex; i <= targetIndex; ++i) {
 
-        // Apply disposal of previosu frame first
+        // Apply disposal of the previous frame first.
         if (i > 0) {
             const auto& prevMeta = m_ctx.animationFrameMetadata[i - 1];
-            if (prevMeta.disposal == 2) {
-                for (UINT y = 0; y < prevMeta.height; ++y) {
-                    if (prevMeta.top + y >= canvasHeight) break;
-                    BYTE* destRow = m_ctx.animationCanvas.data() + (prevMeta.top + y) * canvasStride + (prevMeta.left * 4);
-                    for (UINT x = 0; x < prevMeta.width; ++x) {
-                        if (prevMeta.left + x >= canvasWidth) break;
-                        UINT dp = x * 4;
-                        destRow[dp] = 0; destRow[dp + 1] = 0; destRow[dp + 2] = 0;
-                        destRow[dp + 3] = 0;
-                    }
+            if (prevMeta.disposal == 2 && prevMeta.left < canvasWidth && prevMeta.top < canvasHeight) {
+                const UINT rows = std::min(prevMeta.height, canvasHeight - prevMeta.top);
+                const UINT rowBytes = std::min(prevMeta.width, canvasWidth - prevMeta.left) * 4;
+                for (UINT y = 0; y < rows; ++y) {
+                    BYTE* destRow = m_ctx.animationCanvas.data() + (prevMeta.top + y) * canvas.stride + prevMeta.left * 4;
+                    memset(destRow, 0, rowBytes);
                 }
             }
             else if (prevMeta.disposal == 3) {
@@ -1168,41 +1198,42 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
             m_ctx.animationCanvasPrev = m_ctx.animationCanvas;
         }
 
-        // Decode and composite the current frame
+        if (meta.left >= canvasWidth || meta.top >= canvasHeight) continue;
+
+        // Decode the full frame, then composite only its visible area.
+        const auto frameLayout = GetPacked32BitLayout(meta.width, meta.height);
         ComPtr<IWICBitmapFrameDecode> frame;
-        if (SUCCEEDED(m_ctx.animationDecoder->GetFrame(i, &frame))) {
-            if (ComPtr<IWICFormatConverter> converter = ConvertToFormat(m_ctx.wicFactory.Get(), frame.Get())) {
-                UINT frameStride = meta.width * 4;
-                UINT frameSize = frameStride * meta.height;
-                std::vector<BYTE> framePixels(frameSize);
+        if (frameLayout.bytes == 0 || FAILED(m_ctx.animationDecoder->GetFrame(i, &frame))) continue;
+        const auto converter = ConvertToFormat(m_ctx.wicFactory.Get(), frame.Get());
+        if (!converter) continue;
 
-                if (SUCCEEDED(converter->CopyPixels(nullptr, frameStride, frameSize, framePixels.data()))) {
-                    for (UINT y = 0; y < meta.height; ++y) {
-                        if (meta.top + y >= canvasHeight) break;
-                        BYTE* destRow = m_ctx.animationCanvas.data() + (meta.top + y) * canvasStride + (meta.left * 4);
-                        BYTE* srcRow = framePixels.data() + y * frameStride;
+        const std::unique_ptr<BYTE[]> framePixels(new (std::nothrow) BYTE[frameLayout.bytes]);
+        const WICRect frameRect = { 0, 0, static_cast<INT>(meta.width), static_cast<INT>(meta.height) };
+        if (!framePixels || FAILED(converter->CopyPixels(&frameRect, frameLayout.stride, frameLayout.bytes, framePixels.get()))) continue;
 
-                        for (UINT x = 0; x < meta.width; ++x) {
-                            if (meta.left + x >= canvasWidth) break;
-                            UINT dp = x * 4, sp = x * 4;
-                            BYTE alpha = srcRow[sp + 3];
+        const UINT rows = std::min(meta.height, canvasHeight - meta.top);
+        const UINT columns = std::min(meta.width, canvasWidth - meta.left);
+        for (UINT y = 0; y < rows; ++y) {
+            BYTE* destRow = m_ctx.animationCanvas.data() + (meta.top + y) * canvas.stride + meta.left * 4;
+            const BYTE* srcRow = framePixels.get() + y * frameLayout.stride;
 
-                            // PBGRA SrcOver Blending
-                            if (alpha == 255) {
-                                destRow[dp] = srcRow[sp];
-                                destRow[dp + 1] = srcRow[sp + 1];
-                                destRow[dp + 2] = srcRow[sp + 2];
-                                destRow[dp + 3] = 255;
-                            }
-                            else if (alpha > 0) {
-                                BYTE inv = 255 - alpha;
-                                destRow[dp] = srcRow[sp] + (destRow[dp] * inv) / 255;
-                                destRow[dp + 1] = srcRow[sp + 1] + (destRow[dp + 1] * inv) / 255;
-                                destRow[dp + 2] = srcRow[sp + 2] + (destRow[dp + 2] * inv) / 255;
-                                destRow[dp + 3] = alpha + (destRow[dp + 3] * inv) / 255;
-                            }
-                        }
-                    }
+            for (UINT x = 0; x < columns; ++x) {
+                const UINT offset = x * 4;
+                const BYTE alpha = srcRow[offset + 3];
+
+                // PBGRA SrcOver Blending
+                if (alpha == 255) {
+                    destRow[offset] = srcRow[offset];
+                    destRow[offset + 1] = srcRow[offset + 1];
+                    destRow[offset + 2] = srcRow[offset + 2];
+                    destRow[offset + 3] = 255;
+                }
+                else if (alpha > 0) {
+                    const BYTE inv = 255 - alpha;
+                    destRow[offset] = srcRow[offset] + (destRow[offset] * inv) / 255;
+                    destRow[offset + 1] = srcRow[offset + 1] + (destRow[offset + 1] * inv) / 255;
+                    destRow[offset + 2] = srcRow[offset + 2] + (destRow[offset + 2] * inv) / 255;
+                    destRow[offset + 3] = alpha + (destRow[offset + 3] * inv) / 255;
                 }
             }
         }
@@ -1210,26 +1241,11 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
 
     m_ctx.lastCompositedFrame = targetIndex;
 
-    // Bitmap with deep copy of the memory
+    // Copy the canvas so later frames can update it independently.
     ComPtr<IWICBitmap> finalBmp;
-    if (SUCCEEDED(m_ctx.wicFactory->CreateBitmap(canvasWidth, canvasHeight, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &finalBmp))) {
-        WICRect rc = { 0, 0, static_cast<INT>(canvasWidth), static_cast<INT>(canvasHeight) };
-        ComPtr<IWICBitmapLock> lock;
-        if (SUCCEEDED(finalBmp->Lock(&rc, WICBitmapLockWrite, &lock))) {
-            UINT cbStride = 0, cbBufferSize = 0;
-            BYTE* pbBuffer = nullptr;
-            lock->GetStride(&cbStride);
-            lock->GetDataPointer(&cbBufferSize, &pbBuffer);
-
-            if (pbBuffer) {
-                // Copy row by row to respect WIC 
-                for (UINT y = 0; y < canvasHeight; ++y) {
-                    memcpy(pbBuffer + y * cbStride, m_ctx.animationCanvas.data() + y * canvasStride, canvasStride);
-                }
-            }
-        }
-
-        // Return the WIC bitmap directly 
+    if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapFromMemory(
+        canvasWidth, canvasHeight, GUID_WICPixelFormat32bppPBGRA, canvas.stride, canvas.bytes,
+        m_ctx.animationCanvas.data(), &finalBmp))) {
         return finalBmp;
     }
 
