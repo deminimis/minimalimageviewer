@@ -101,6 +101,8 @@ enum ActionID {
     Act_Open, Act_Refresh, Act_Copy, Act_Paste, Act_Save, Act_SaveAs, Act_Delete, Act_Undo,
     Act_CenterImage, Act_ToggleOSD, Act_PlayPause, Act_ResumeAnim,
     Act_AnimNext, Act_AnimPrev, Act_AnimFirst, Act_ContextMenu, Act_Slideshow,
+    Act_Resize, Act_Preferences, Act_SortNameAsc, Act_SortNameDesc, Act_SortDateAsc,
+    Act_SortDateDesc, Act_SortSizeAsc, Act_SortSizeDesc, Act_ToggleZoom,
     Act_Count
 };
 
@@ -324,6 +326,8 @@ struct AppContext {
     FILETIME lastWriteTime = { 0 };
     bool preserveView = false;
     WORD hotkeys[Act_Count]{};
+    std::vector<WORD> bindingOverrides[Act_Count];
+    WORD menuHotkeys[Act_Count]{};
 
     // Thread Management
     std::atomic<int> activeBackgroundThreads{ 0 };

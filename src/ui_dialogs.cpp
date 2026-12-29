@@ -450,6 +450,7 @@ std::wstring ViewerApp::GetHotkeyString(WORD hk) {
     case VK_MULTIPLY: wcscpy_s(keyName, L"*"); break;
     case VK_DIVIDE: wcscpy_s(keyName, L"/"); break;
     case VK_TAB: wcscpy_s(keyName, L"Tab"); break;
+    case VK_APPS: wcscpy_s(keyName, L"AppsKey"); break;
     case VK_NUMPAD0: wcscpy_s(keyName, L"Numpad 0"); break;
     case VK_NUMPAD1: wcscpy_s(keyName, L"Numpad 1"); break;
     case VK_NUMPAD2: wcscpy_s(keyName, L"Numpad 2"); break;
@@ -478,14 +479,28 @@ static const wchar_t* ActionNames[] = {
     L"Fullscreen", L"Rotate Clockwise", L"Rotate Counter-Clockwise", L"Flip", L"Crop", L"Custom Zoom", L"Exit",
     L"Open File", L"Refresh", L"Copy", L"Paste", L"Save", L"Save As", L"Delete Image", L"Clear Crop Selection",
     L"Center Image", L"Toggle OSD", L"Play/Pause Animation", L"Resume Animation",
-    L"Next Frame", L"Previous Frame", L"First Frame", L"Open Context Menu", L"Toggle Slideshow"
+    L"Next Frame", L"Previous Frame", L"First Frame", L"Open Context Menu", L"Toggle Slideshow",
+    L"Resize Image", L"Preferences", L"Sort by Name (Ascending)", L"Sort by Name (Descending)",
+    L"Sort by Date (Ascending)", L"Sort by Date (Descending)", L"Sort by Size (Ascending)",
+    L"Sort by Size (Descending)", L"Toggle Fit / Actual Size"
 };
+static_assert(ARRAYSIZE(ActionNames) == Act_Count);
 
 INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam) {
     ViewerApp* pApp = GetAppFromDialog<ViewerApp>(hDlg, message, lParam);
     if (!pApp) return (INT_PTR)FALSE;
 
     auto& ctx = pApp->GetContext();
+
+    const auto showShortcut = [&](int index) {
+        const auto& overrides = ctx.bindingOverrides[index];
+        const bool editable = overrides.empty();
+        HWND hotkey = GetDlgItem(hDlg, IDC_HOTKEY_CTRL);
+        SendMessageW(hotkey, HKM_SETHOTKEY, editable ? ctx.hotkeys[index] : overrides.front(), 0);
+        EnableWindow(hotkey, editable);
+        EnableWindow(GetDlgItem(hDlg, IDOK), editable);
+        ShowWindow(GetDlgItem(hDlg, IDC_BINDING_OVERRIDE), editable ? SW_HIDE : SW_SHOW);
+    };
 
     switch (message) {
     case WM_INITDIALOG: {
@@ -494,21 +509,21 @@ INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARA
             SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)ActionNames[i]);
         }
         SendMessageW(hCombo, CB_SETCURSEL, 0, 0);
-        SendMessageW(GetDlgItem(hDlg, IDC_HOTKEY_CTRL), HKM_SETHOTKEY, ctx.hotkeys[0], 0);
+        showShortcut(0);
         return (INT_PTR)TRUE;
     }
     case WM_COMMAND:
         if (LOWORD(wParam) == IDC_COMBO_ACTION && HIWORD(wParam) == CBN_SELCHANGE) {
             int idx = static_cast<int>(SendMessageW((HWND)lParam, CB_GETCURSEL, 0, 0));
             if (idx != CB_ERR) {
-                SendMessageW(GetDlgItem(hDlg, IDC_HOTKEY_CTRL), HKM_SETHOTKEY, ctx.hotkeys[idx], 0);
+                showShortcut(idx);
             }
             return (INT_PTR)TRUE;
         }
         switch (LOWORD(wParam)) {
         case IDOK: {
             int idx = static_cast<int>(SendMessageW(GetDlgItem(hDlg, IDC_COMBO_ACTION), CB_GETCURSEL, 0, 0));
-            if (idx != CB_ERR) {
+            if (idx != CB_ERR && ctx.bindingOverrides[idx].empty()) {
                 ctx.hotkeys[idx] = static_cast<WORD>(SendMessageW(GetDlgItem(hDlg, IDC_HOTKEY_CTRL), HKM_GETHOTKEY, 0, 0));
                 pApp->UpdateAcceleratorTable(); 
 

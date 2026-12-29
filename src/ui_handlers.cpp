@@ -79,6 +79,13 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_ZOOM_200:      SetZoomLevel(2.0f); break;
     case IDM_ZOOM_300:      SetZoomLevel(3.0f); break;
     case IDM_FIT_TO_WINDOW: FitImageToWindow(); break;
+    case IDM_TOGGLE_ZOOM:
+        if (!m_ctx.readingFit && (m_ctx.zoomMode == ZoomMode::Fit || m_ctx.zoomMode == ZoomMode::Adaptive)) {
+            SetActualSize();
+        } else {
+            FitImageToWindow();
+        }
+        break;
     case IDM_READING_MODE:
         if (m_ctx.readingMode) FitImageToWindow();
         else {
@@ -234,40 +241,34 @@ void ViewerApp::HandleCommand(WORD cmd) {
 void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     HMENU hMenu = CreatePopupMenu();
 
-    auto addAction = [&](HMENU menu, UINT id, ActionID act, const wchar_t* text) {
-        std::wstring hk = GetHotkeyString(m_ctx.hotkeys[act]);
+    auto addAction = [&](HMENU menu, UINT id, ActionID act, const wchar_t* text, UINT flags = MF_STRING) {
+        std::wstring hk = GetHotkeyString(m_ctx.menuHotkeys[act]);
         std::wstring label = text;
         if (!hk.empty()) label += L"\t" + hk;
-        AppendMenuW(menu, MF_STRING, id, label.c_str());
+        AppendMenuW(menu, flags, id, label.c_str());
         };
 
-    auto addRaw = [&](HMENU menu, UINT id, const wchar_t* text, const wchar_t* shortcut = nullptr) {
-        std::wstring label = text;
-        if (shortcut) label += std::wstring(L"\t") + shortcut;
-        AppendMenuW(menu, MF_STRING, id, label.c_str());
-        };
-
-    addRaw(hMenu, IDM_OPEN, Tr(StrId::OpenImage), L"Ctrl+O");
-    addRaw(hMenu, IDM_REFRESH, Tr(StrId::Refresh), L"F5");
+    addAction(hMenu, IDM_OPEN, Act_Open, Tr(StrId::OpenImage));
+    addAction(hMenu, IDM_REFRESH, Act_Refresh, Tr(StrId::Refresh));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    addRaw(hMenu, IDM_COPY, Tr(StrId::Copy), L"Ctrl+C");
-    addRaw(hMenu, IDM_PASTE, Tr(StrId::Paste), L"Ctrl+V");
+    addAction(hMenu, IDM_COPY, Act_Copy, Tr(StrId::Copy));
+    addAction(hMenu, IDM_PASTE, Act_Paste, Tr(StrId::Paste));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     addAction(hMenu, IDM_NEXT_IMG, Act_Next, Tr(StrId::NextImage));
     addAction(hMenu, IDM_PREV_IMG, Act_Prev, Tr(StrId::PrevImage));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     HMENU hSortMenu = CreatePopupMenu();
-    auto addSortItem = [&](UINT id, SortCriteria crit, bool asc, LPCWSTR text) {
+    auto addSortItem = [&](UINT id, ActionID action, SortCriteria crit, bool asc, LPCWSTR text) {
         UINT flags = MF_STRING | ((m_ctx.currentSortCriteria == crit && m_ctx.isSortAscending == asc) ? MF_CHECKED : MF_UNCHECKED);
-        AppendMenuW(hSortMenu, flags, id, text);
+        addAction(hSortMenu, id, action, text, flags);
         };
-    addSortItem(IDM_SORT_BY_NAME_ASC, SortCriteria::ByName, true, Tr(StrId::SortNameAsc));
-    addSortItem(IDM_SORT_BY_NAME_DESC, SortCriteria::ByName, false, Tr(StrId::SortNameDesc));
-    addSortItem(IDM_SORT_BY_DATE_ASC, SortCriteria::ByDateModified, true, Tr(StrId::SortDateAsc));
-    addSortItem(IDM_SORT_BY_DATE_DESC, SortCriteria::ByDateModified, false, Tr(StrId::SortDateDesc));
-    addSortItem(IDM_SORT_BY_SIZE_ASC, SortCriteria::ByFileSize, true, Tr(StrId::SortSizeAsc));
-    addSortItem(IDM_SORT_BY_SIZE_DESC, SortCriteria::ByFileSize, false, Tr(StrId::SortSizeDesc));
+    addSortItem(IDM_SORT_BY_NAME_ASC, Act_SortNameAsc, SortCriteria::ByName, true, Tr(StrId::SortNameAsc));
+    addSortItem(IDM_SORT_BY_NAME_DESC, Act_SortNameDesc, SortCriteria::ByName, false, Tr(StrId::SortNameDesc));
+    addSortItem(IDM_SORT_BY_DATE_ASC, Act_SortDateAsc, SortCriteria::ByDateModified, true, Tr(StrId::SortDateAsc));
+    addSortItem(IDM_SORT_BY_DATE_DESC, Act_SortDateDesc, SortCriteria::ByDateModified, false, Tr(StrId::SortDateDesc));
+    addSortItem(IDM_SORT_BY_SIZE_ASC, Act_SortSizeAsc, SortCriteria::ByFileSize, true, Tr(StrId::SortSizeAsc));
+    addSortItem(IDM_SORT_BY_SIZE_DESC, Act_SortSizeDesc, SortCriteria::ByFileSize, false, Tr(StrId::SortSizeDesc));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSortMenu, Tr(StrId::SortBy));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
@@ -276,7 +277,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     addAction(hEditMenu, IDM_ROTATE_CCW, Act_RotateCCW, Tr(StrId::RotateCCW));
     addAction(hEditMenu, IDM_FLIP, Act_Flip, Tr(StrId::Flip));
     addAction(hEditMenu, IDM_CROP, Act_Crop, Tr(StrId::Crop));
-    AppendMenuW(hEditMenu, MF_STRING, IDM_RESIZE, Tr(StrId::ResizeImage));
+    addAction(hEditMenu, IDM_RESIZE, Act_Resize, Tr(StrId::ResizeImage));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hEditMenu, Tr(StrId::Edit));
 
     HMENU hViewMenu = CreatePopupMenu();
@@ -286,6 +287,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     AppendMenuW(hViewMenu, MF_STRING, IDM_ZOOM_200, Tr(StrId::Zoom200));
     AppendMenuW(hViewMenu, MF_STRING, IDM_ZOOM_300, Tr(StrId::Zoom300));
     addAction(hViewMenu, IDM_FIT_TO_WINDOW, Act_Fit, Tr(StrId::FitToWindow));
+    addAction(hViewMenu, IDM_TOGGLE_ZOOM, Act_ToggleZoom, L"Toggle Fit / Actual Size");
     AppendMenuW(hViewMenu, MF_STRING | (m_ctx.readingMode ? MF_CHECKED : MF_UNCHECKED),
         IDM_READING_MODE, L"Reading Mode");
     if (m_ctx.readingMode) {
@@ -308,8 +310,8 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hViewMenu, Tr(StrId::View));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    addRaw(hMenu, IDM_SAVE, Tr(StrId::Save), L"Ctrl+S");
-    addRaw(hMenu, IDM_SAVE_AS, Tr(StrId::SaveAs), L"Ctrl+Shift+S");
+    addAction(hMenu, IDM_SAVE, Act_Save, Tr(StrId::Save));
+    addAction(hMenu, IDM_SAVE_AS, Act_SaveAs, Tr(StrId::SaveAs));
     AppendMenuW(hMenu, MF_STRING, IDM_SET_WALLPAPER, Tr(StrId::SetWallpaper));
 
     UINT locationFlags = (m_ctx.currentImageIndex != -1) ? MF_STRING : MF_STRING | MF_GRAYED;
@@ -318,13 +320,13 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     AppendMenuW(hMenu, locationFlags, IDM_PROPERTIES, Tr(StrId::Properties));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, IDM_PREFERENCES, Tr(StrId::Preferences));
+    addAction(hMenu, IDM_PREFERENCES, Act_Preferences, Tr(StrId::Preferences));
     AppendMenuW(hMenu, MF_STRING, IDM_KEYBINDINGS, Tr(StrId::Keybindings));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
-    AppendMenuW(hMenu, locationFlags, IDM_DELETE_IMG, (std::wstring(Tr(StrId::DeleteImage)) + L"\tDelete").c_str());
+    addAction(hMenu, IDM_DELETE_IMG, Act_Delete, Tr(StrId::DeleteImage), locationFlags);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, IDM_EXIT, (std::wstring(Tr(StrId::Exit)) + L"\tEsc").c_str());
+    addAction(hMenu, IDM_EXIT, Act_Exit, Tr(StrId::Exit));
 
     if (m_ctx.isSlideshowActive) {
         CheckMenuItem(hMenu, IDM_SLIDESHOW, MF_BYCOMMAND | MF_CHECKED);

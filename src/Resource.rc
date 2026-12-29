@@ -42,6 +42,7 @@ LTEXT           "Action:", IDC_STATIC, 10, 10, 40, 10
 COMBOBOX        IDC_COMBO_ACTION, 50, 8, 135, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 LTEXT           "Shortcut:", IDC_STATIC, 10, 30, 40, 10
 CONTROL         "", IDC_HOTKEY_CTRL, "msctls_hotkey32", WS_BORDER | WS_TABSTOP, 50, 28, 135, 14
+LTEXT           "Configured in the [Bindings] section of MIV-settings.ini.", IDC_BINDING_OVERRIDE, 10, 49, 180, 22, NOT WS_VISIBLE
 DEFPUSHBUTTON   "Apply", IDOK, 85, 75, 50, 14
 PUSHBUTTON      "Close", IDCANCEL, 140, 75, 50, 14
 END

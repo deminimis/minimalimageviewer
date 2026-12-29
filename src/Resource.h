@@ -59,6 +59,7 @@
 #define IDM_READING_STEP_25         1084
 #define IDM_READING_STEP_50         1085
 #define IDM_READING_STEP_80         1086
+#define IDM_TOGGLE_ZOOM             1087
 
 #define IDD_RESIZE_DIALOG           201
 #define IDC_EDIT_WIDTH              2001
@@ -93,4 +94,5 @@
 #define IDC_RADIO_ZOOM_ADAPTIVE     2039
 #define IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES 2040
 
+#define IDC_BINDING_OVERRIDE        2041
 #define IDC_STATIC                  -1

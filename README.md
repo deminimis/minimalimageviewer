@@ -109,11 +109,12 @@ Supports a wide range of formats using WIC + custom decoders:
 
 ### 🔍 Viewing & Navigation
 
-- Smooth zoom (`Ctrl + Mouse Wheel`, `Ctrl +/-`)
+- Smooth zoom (`Ctrl+Mouse Wheel`, `Ctrl++` / `Ctrl+-`, or the numpad operators with `Ctrl`)
 - Cursor-centered zooming
 - Click + drag to pan
-- Fit to Window (`Ctrl+0` / double-click / middle mouse button)
-- Actual Size (`Ctrl+*` / middle mouse button)
+- Fit to Window (`Ctrl+0` on either keyboard section, or double-click)
+- Actual Size (`Ctrl+NumpadMultiply`, `Ctrl+8`, or `Ctrl+Shift+8`)
+- Toggle Fit to Window and Actual Size (`Z` or middle mouse button)
 - Custom zoom dialog (`Ctrl+Shift+Z`)
 - Instant next / previous image navigation
     - Use arrow keys, customizable keys, mouse cursor on sides of screen, mouse buttons, or right click + scroll 
@@ -224,7 +225,7 @@ Supports a wide range of formats using WIC + custom decoders:
 
 ### ⚙️ Customization
 
-- Fully customizable keybindings
+- Customizable keybindings, with multiple shortcuts per action through the INI file
 - Portable `.ini` config
 - Preferences include:
   - Always on Top
@@ -235,6 +236,27 @@ Supports a wide range of formats using WIC + custom decoders:
   - Fade animation toggle
   - OSD toggle
   - Default zoom mode
+
+#### Custom shortcuts
+
+Use **Keybindings** in the context menu (`AppsKey` or `Shift+F10`) to set one shortcut per action. For multiple shortcuts, close the viewer, edit `MIV-settings.ini`, then reopen it. The portable build uses the file beside the executable. The Store build uses the app's local data under `deminimis\MinimalImageViewer`.
+
+```ini
+[Bindings]
+Exit=Q|Esc
+Actual=Ctrl+NumpadMultiply|Ctrl+8|Ctrl+Shift+8
+Fit=Ctrl+0|Ctrl+Numpad0
+ToggleZoom=Z
+Resize=Ctrl+R
+Preferences=Ctrl+Alt+P
+SortNameAsc=Alt+1
+```
+
+Each `[Bindings]` entry replaces that action's default or dialog shortcut. Use `None` to disable an action's keyboard shortcuts. Delete an entry to edit the action in the dialog again. If any shortcut in an entry is invalid, the viewer uses the existing shortcut for that action. INI shortcuts take precedence when two actions use the same key combination. If both use `[Bindings]`, the action that appears first in the Keybindings dialog takes precedence.
+
+Key names are case-insensitive. Use letters, digits, `F1`–`F24`, or names such as `Esc`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`, `Up`, `Down`, and `AppsKey`. Numpad keys use `Numpad0`–`Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, and `NumpadDecimal`. Punctuation such as `+`, `-`, and `*` follows the active keyboard layout when the viewer reads the shortcut. Combine a key with `Ctrl`, `Shift`, or `Alt`, then use `|` between alternatives.
+
+Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `Paste`, `Save`, `SaveAs`, `Delete`, `Undo`, `CenterImage`, `ToggleOSD`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
 
 ---
 

@@ -1,6 +1,154 @@
 #include "viewer.h"
-#include <string>
+#include <string_view>
 
+namespace {
+
+constexpr WORD Ctrl = HOTKEYF_CONTROL;
+constexpr WORD Shift = HOTKEYF_SHIFT;
+
+constexpr struct BindingAction {
+    const wchar_t* name;
+    WORD command;
+    WORD defaultKey;
+} actions[] = {
+    { L"Next", IDM_NEXT_IMG, MAKEWORD(VK_RIGHT, HOTKEYF_EXT) },
+    { L"Prev", IDM_PREV_IMG, MAKEWORD(VK_LEFT, HOTKEYF_EXT) },
+    { L"ZoomIn", IDM_ZOOM_IN, MAKEWORD(VK_ADD, Ctrl) },
+    { L"ZoomOut", IDM_ZOOM_OUT, MAKEWORD(VK_SUBTRACT, Ctrl) },
+    { L"Fit", IDM_FIT_TO_WINDOW, MAKEWORD('0', Ctrl) },
+    { L"Actual", IDM_ACTUAL_SIZE, MAKEWORD(VK_MULTIPLY, Ctrl) },
+    { L"Fullscreen", IDM_FULLSCREEN, VK_F11 },
+    { L"RotateCW", IDM_ROTATE_CW, MAKEWORD(VK_UP, HOTKEYF_EXT) },
+    { L"RotateCCW", IDM_ROTATE_CCW, MAKEWORD(VK_DOWN, HOTKEYF_EXT) },
+    { L"Flip", IDM_FLIP, 'F' },
+    { L"Crop", IDM_CROP, 'C' },
+    { L"CustomZoom", IDM_CUSTOM_ZOOM, MAKEWORD('Z', Ctrl | Shift) },
+    { L"Exit", IDM_EXIT, VK_ESCAPE },
+    { L"Open", IDM_OPEN, MAKEWORD('O', Ctrl) },
+    { L"Refresh", IDM_REFRESH, VK_F5 },
+    { L"Copy", IDM_COPY, MAKEWORD('C', Ctrl) },
+    { L"Paste", IDM_PASTE, MAKEWORD('V', Ctrl) },
+    { L"Save", IDM_SAVE, MAKEWORD('S', Ctrl) },
+    { L"SaveAs", IDM_SAVE_AS, MAKEWORD('S', Ctrl | Shift) },
+    { L"Delete", IDM_DELETE_IMG, MAKEWORD(VK_DELETE, HOTKEYF_EXT) },
+    { L"Undo", IDM_UNDO, MAKEWORD('Z', Ctrl) },
+    { L"CenterImage", IDM_CENTER_IMAGE, 0 },
+    { L"ToggleOSD", IDM_TOGGLE_OSD, 'I' },
+    { L"PlayPause", IDM_PLAY_PAUSE, VK_SPACE },
+    { L"ResumeAnim", IDM_RESUME_ANIM, MAKEWORD(VK_SPACE, Shift) },
+    { L"AnimNext", IDM_ANIM_NEXT_FRAME, MAKEWORD(VK_RIGHT, Shift | HOTKEYF_EXT) },
+    { L"AnimPrev", IDM_ANIM_PREV_FRAME, MAKEWORD(VK_LEFT, Shift | HOTKEYF_EXT) },
+    { L"AnimFirst", IDM_ANIM_FIRST_FRAME, MAKEWORD(VK_UP, Shift | HOTKEYF_EXT) },
+    { L"ContextMenu", IDM_CONTEXT_MENU, MAKEWORD(VK_F10, Shift) },
+    { L"Slideshow", IDM_SLIDESHOW, 'P' },
+    { L"Resize", IDM_RESIZE, 0 },
+    { L"Preferences", IDM_PREFERENCES, 0 },
+    { L"SortNameAsc", IDM_SORT_BY_NAME_ASC, 0 },
+    { L"SortNameDesc", IDM_SORT_BY_NAME_DESC, 0 },
+    { L"SortDateAsc", IDM_SORT_BY_DATE_ASC, 0 },
+    { L"SortDateDesc", IDM_SORT_BY_DATE_DESC, 0 },
+    { L"SortSizeAsc", IDM_SORT_BY_SIZE_ASC, 0 },
+    { L"SortSizeDesc", IDM_SORT_BY_SIZE_DESC, 0 },
+    { L"ToggleZoom", IDM_TOGGLE_ZOOM, 'Z' },
+};
+static_assert(ARRAYSIZE(actions) == Act_Count);
+
+WORD WithExtendedKey(WORD key) {
+    switch (LOBYTE(key)) {
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
+    case VK_DELETE: case VK_INSERT: case VK_HOME: case VK_END:
+    case VK_PRIOR: case VK_NEXT: case VK_DIVIDE: case VK_APPS:
+        return key | MAKEWORD(0, HOTKEYF_EXT);
+    default:
+        return key;
+    }
+}
+
+std::wstring_view Trim(std::wstring_view text) {
+    const auto first = text.find_first_not_of(L" \t");
+    if (first == text.npos) return {};
+    return text.substr(first, text.find_last_not_of(L" \t") - first + 1);
+}
+
+bool Equal(std::wstring_view a, std::wstring_view b) {
+    return a.size() == b.size() &&
+        CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+WORD SymbolKey(wchar_t symbol) {
+    const SHORT key = VkKeyScanW(symbol);
+    return key == -1 || HIBYTE(key) & ~(HOTKEYF_SHIFT | HOTKEYF_CONTROL | HOTKEYF_ALT) ? 0 : key;
+}
+
+WORD ParseKey(std::wstring_view text) {
+    WORD modifiers = 0;
+    for (;;) {
+        text = Trim(text);
+        const auto plus = text.find(L'+');
+        if (plus == text.npos || plus == 0) break;
+        const auto modifier = Trim(text.substr(0, plus));
+        WORD bit;
+        if (Equal(modifier, L"Ctrl")) bit = Ctrl;
+        else if (Equal(modifier, L"Shift")) bit = Shift;
+        else if (Equal(modifier, L"Alt")) bit = HOTKEYF_ALT;
+        else return 0;
+        if (modifiers & bit) return 0;
+        modifiers |= bit;
+        text.remove_prefix(plus + 1);
+    }
+
+    constexpr struct NamedKey {
+        const wchar_t* name;
+        WORD key;
+    } names[] = {
+        { L"Esc", VK_ESCAPE }, { L"Enter", VK_RETURN }, { L"Space", VK_SPACE },
+        { L"Tab", VK_TAB }, { L"Backspace", VK_BACK }, { L"Delete", VK_DELETE },
+        { L"Insert", VK_INSERT }, { L"Home", VK_HOME }, { L"End", VK_END },
+        { L"PageUp", VK_PRIOR }, { L"PageDown", VK_NEXT }, { L"Left", VK_LEFT },
+        { L"Right", VK_RIGHT }, { L"Up", VK_UP }, { L"Down", VK_DOWN },
+        { L"AppsKey", VK_APPS }, { L"NumpadAdd", VK_ADD }, { L"NumpadSubtract", VK_SUBTRACT },
+        { L"NumpadMultiply", VK_MULTIPLY }, { L"NumpadDivide", VK_DIVIDE },
+        { L"NumpadDecimal", VK_DECIMAL },
+    };
+    WORD key = 0;
+    if (text.size() == 1) {
+        const wchar_t c = text.front();
+        if (c >= L'a' && c <= L'z') key = c - L'a' + 'A';
+        else if ((c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9')) key = c;
+        else key = SymbolKey(c);
+    } else if (text.size() == 7 && Equal(text.substr(0, 6), L"Numpad") &&
+               text.back() >= L'0' && text.back() <= L'9') {
+        key = VK_NUMPAD0 + text.back() - L'0';
+    } else if ((text.size() == 2 || text.size() == 3) && Equal(text.substr(0, 1), L"F") &&
+               text[1] >= L'1' && text[1] <= L'9' && (text.size() == 2 || (text[2] >= L'0' && text[2] <= L'9'))) {
+        const int number = text.size() == 2 ? text[1] - L'0' : (text[1] - L'0') * 10 + text[2] - L'0';
+        if (number <= 24) key = VK_F1 + number - 1;
+    } else {
+        for (const auto& name : names) {
+            if (Equal(text, name.name)) {
+                key = name.key;
+                break;
+            }
+        }
+    }
+    return key ? WithExtendedKey(key | MAKEWORD(0, modifiers)) : 0;
+}
+
+std::vector<WORD> ParseBindings(std::wstring_view text) {
+    if (Equal(Trim(text), L"None")) return { 0 };
+
+    std::vector<WORD> keys;
+    for (;;) {
+        const auto separator = text.find(L'|');
+        const WORD key = ParseKey(text.substr(0, separator));
+        if (!key) return {};
+        keys.push_back(key);
+        if (separator == text.npos) return keys;
+        text.remove_prefix(separator + 1);
+    }
+}
+
+} // namespace
 
 
 bool ViewerApp::ReadSingleInstanceSetting() const {
@@ -49,25 +197,24 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
 
     // Setup default before attempting read
     GetPrivateProfileStructW(L"Window", L"Placement", &wp, sizeof(WINDOWPLACEMENT), path.c_str());
-    const wchar_t* keyNames[Act_Count] = {
-        L"Next", L"Prev", L"ZoomIn", L"ZoomOut", L"Fit", L"Actual", L"Fullscreen", L"RotateCW", L"RotateCCW", L"Flip", L"Crop", L"CustomZoom", L"Exit",
-        L"Open", L"Refresh", L"Copy", L"Paste", L"Save", L"SaveAs", L"Delete", L"Undo", L"CenterImage", L"ToggleOSD", L"PlayPause", L"ResumeAnim",
-        L"AnimNext", L"AnimPrev", L"AnimFirst", L"ContextMenu", L"Slideshow"
-    };
-    const WORD defaultKeys[Act_Count] = {
-        MAKEWORD(VK_RIGHT, HOTKEYF_EXT), MAKEWORD(VK_LEFT, HOTKEYF_EXT), MAKEWORD(VK_ADD, HOTKEYF_CONTROL), MAKEWORD(VK_SUBTRACT, HOTKEYF_CONTROL), MAKEWORD('0', HOTKEYF_CONTROL), MAKEWORD(VK_MULTIPLY, HOTKEYF_CONTROL), VK_F11, MAKEWORD(VK_UP, HOTKEYF_EXT), MAKEWORD(VK_DOWN, HOTKEYF_EXT), 'F', 'C', MAKEWORD('Z', HOTKEYF_CONTROL | HOTKEYF_SHIFT), VK_ESCAPE,
-        MAKEWORD('O', HOTKEYF_CONTROL), VK_F5, MAKEWORD('C', HOTKEYF_CONTROL), MAKEWORD('V', HOTKEYF_CONTROL), MAKEWORD('S', HOTKEYF_CONTROL), MAKEWORD('S', HOTKEYF_CONTROL | HOTKEYF_SHIFT), MAKEWORD(VK_DELETE, HOTKEYF_EXT), MAKEWORD('Z', HOTKEYF_CONTROL), 0, 'I', VK_SPACE, MAKEWORD(VK_SPACE, HOTKEYF_SHIFT),
-        MAKEWORD(VK_RIGHT, HOTKEYF_SHIFT | HOTKEYF_EXT), MAKEWORD(VK_LEFT, HOTKEYF_SHIFT | HOTKEYF_EXT), MAKEWORD(VK_UP, HOTKEYF_SHIFT | HOTKEYF_EXT), MAKEWORD(VK_F10, HOTKEYF_SHIFT), 'P'
-    };
     for (int i = 0; i < Act_Count; ++i) {
-        m_ctx.hotkeys[i] = (WORD)getInt(L"Keys", keyNames[i], defaultKeys[i]);
-        BYTE vk = LOBYTE(m_ctx.hotkeys[i]);
-        if (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN ||
-            vk == VK_DELETE || vk == VK_INSERT || vk == VK_HOME || vk == VK_END ||
-            vk == VK_PRIOR || vk == VK_NEXT || vk == VK_DIVIDE) {
-            BYTE mods = HIBYTE(m_ctx.hotkeys[i]);
-            if (!(mods & HOTKEYF_EXT)) {
-                m_ctx.hotkeys[i] = MAKEWORD(vk, mods | HOTKEYF_EXT);
+        const auto& action = actions[i];
+        m_ctx.hotkeys[i] = WithExtendedKey(static_cast<WORD>(getInt(L"Keys", action.name, action.defaultKey)));
+    }
+
+    wchar_t bindings[8192];
+    const DWORD length = GetPrivateProfileSectionW(L"Bindings", bindings, ARRAYSIZE(bindings), path.c_str());
+    if (length == ARRAYSIZE(bindings) - 2) return; // The section was truncated.
+
+    for (const wchar_t* entry = bindings; *entry; entry += wcslen(entry) + 1) {
+        std::wstring_view line(entry);
+        const auto equals = line.find(L'=');
+        if (equals == line.npos) continue;
+        const auto name = Trim(line.substr(0, equals));
+        for (int i = 0; i < Act_Count; ++i) {
+            if (Equal(name, actions[i].name)) {
+                m_ctx.bindingOverrides[i] = ParseBindings(line.substr(equals + 1));
+                break;
             }
         }
     }
@@ -98,13 +245,8 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
     writeInt(L"Settings", L"SortCriteria", static_cast<int>(m_ctx.currentSortCriteria));
     writeInt(L"Settings", L"SortAscending", m_ctx.isSortAscending ? 1 : 0);
 
-    const wchar_t* keyNames[Act_Count] = {
-        L"Next", L"Prev", L"ZoomIn", L"ZoomOut", L"Fit", L"Actual", L"Fullscreen", L"RotateCW", L"RotateCCW", L"Flip", L"Crop", L"CustomZoom", L"Exit",
-        L"Open", L"Refresh", L"Copy", L"Paste", L"Save", L"SaveAs", L"Delete", L"Undo", L"CenterImage", L"ToggleOSD", L"PlayPause", L"ResumeAnim",
-        L"AnimNext", L"AnimPrev", L"AnimFirst", L"ContextMenu", L"Slideshow"
-    };
     for (int i = 0; i < Act_Count; ++i) {
-        writeInt(L"Keys", keyNames[i], m_ctx.hotkeys[i]);
+        writeInt(L"Keys", actions[i].name, m_ctx.hotkeys[i]);
     }
 
     if (!IsIconic(m_ctx.hWnd) && wp.rcNormalPosition.left != CW_USEDEFAULT) {
@@ -117,34 +259,47 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
 
 void ViewerApp::UpdateAcceleratorTable() {
     m_ctx.hAccelTable.reset();
+    std::fill_n(m_ctx.menuHotkeys, Act_Count, 0);
 
     std::vector<ACCEL> accels;
-    auto addAccel = [&](WORD virtKey, BYTE modifiers, WORD cmd) {
-        ACCEL a = {};
-        a.cmd = cmd;
-        a.key = virtKey;
-        a.fVirt = FVIRTKEY;
-        if (modifiers & HOTKEYF_CONTROL) a.fVirt |= FCONTROL;
-        if (modifiers & HOTKEYF_SHIFT) a.fVirt |= FSHIFT;
-        if (modifiers & HOTKEYF_ALT) a.fVirt |= FALT;
-        accels.push_back(a);
-        };
-
-    // Map all configurable actions dynamically
-    WORD actionCmds[Act_Count] = {
-        IDM_NEXT_IMG, IDM_PREV_IMG, IDM_ZOOM_IN, IDM_ZOOM_OUT, IDM_FIT_TO_WINDOW,
-        IDM_ACTUAL_SIZE, IDM_FULLSCREEN, IDM_ROTATE_CW, IDM_ROTATE_CCW, IDM_FLIP,
-        IDM_CROP, IDM_CUSTOM_ZOOM, IDM_EXIT,
-        IDM_OPEN, IDM_REFRESH, IDM_COPY, IDM_PASTE, IDM_SAVE, IDM_SAVE_AS, IDM_DELETE_IMG, IDM_UNDO,
-        IDM_CENTER_IMAGE, IDM_TOGGLE_OSD, IDM_PLAY_PAUSE, IDM_RESUME_ANIM,
-        IDM_ANIM_NEXT_FRAME, IDM_ANIM_PREV_FRAME, IDM_ANIM_FIRST_FRAME, IDM_CONTEXT_MENU, IDM_SLIDESHOW
+    auto add = [&](int action, WORD key) {
+        if (!key) return;
+        BYTE flags = FVIRTKEY;
+        const BYTE modifiers = HIBYTE(key);
+        if (modifiers & HOTKEYF_CONTROL) flags |= FCONTROL;
+        if (modifiers & HOTKEYF_SHIFT) flags |= FSHIFT;
+        if (modifiers & HOTKEYF_ALT) flags |= FALT;
+        const WORD vk = LOBYTE(key);
+        for (const ACCEL& existing : accels) {
+            if (existing.key == vk && existing.fVirt == flags) return;
+        }
+        accels.push_back({ flags, vk, actions[action].command });
+        if (!m_ctx.menuHotkeys[action]) m_ctx.menuHotkeys[action] = key;
     };
 
     for (int i = 0; i < Act_Count; ++i) {
-        if (m_ctx.hotkeys[i]) {
-            addAccel(LOBYTE(m_ctx.hotkeys[i]), HIBYTE(m_ctx.hotkeys[i]), actionCmds[i]);
-        }
+        for (WORD key : m_ctx.bindingOverrides[i]) add(i, key);
     }
+    for (int i = 0; i < Act_Count; ++i) {
+        if (m_ctx.bindingOverrides[i].empty()) add(i, m_ctx.hotkeys[i]);
+    }
+
+    const auto addDefault = [&](ActionID action, WORD key) {
+        if (m_ctx.bindingOverrides[action].empty() && m_ctx.hotkeys[action] == actions[action].defaultKey) {
+            add(action, key);
+        }
+    };
+    const WORD plus = SymbolKey(L'+');
+    if (plus) {
+        addDefault(Act_ZoomIn, plus | MAKEWORD(0, Ctrl));
+        addDefault(Act_ZoomIn, MAKEWORD(LOBYTE(plus), Ctrl));
+    }
+    if (const WORD minus = SymbolKey(L'-')) addDefault(Act_ZoomOut, minus | MAKEWORD(0, Ctrl));
+    addDefault(Act_Fit, MAKEWORD(VK_NUMPAD0, Ctrl));
+    addDefault(Act_Actual, MAKEWORD('8', Ctrl));
+    addDefault(Act_Actual, MAKEWORD('8', Ctrl | Shift));
+    if (const WORD times = SymbolKey(L'*')) addDefault(Act_Actual, times | MAKEWORD(0, Ctrl));
+    addDefault(Act_ContextMenu, WithExtendedKey(VK_APPS));
 
     if (!accels.empty()) {
         m_ctx.hAccelTable.reset(CreateAcceleratorTableW(accels.data(), static_cast<int>(accels.size())));
