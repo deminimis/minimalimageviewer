@@ -1025,14 +1025,8 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
         if (m_ctx.preserveView) {
             m_ctx.preserveView = false;
         }
-        else if (m_ctx.readingMode) {
-            FitReadingPage(m_ctx.startAtEnd ? ReadingPosition::Bottom : ReadingPosition::Top);
-        }
-        else if (m_ctx.defaultZoomMode == DefaultZoomMode::Actual) {
-            SetActualSize();
-        }
         else {
-            FitImageToWindow(true);
+            ApplyZoomForNewImage(m_ctx.startAtEnd);
         }
         m_ctx.startAtEnd = false;
 

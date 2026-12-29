@@ -10,6 +10,7 @@ int g_languageOverride = -1;
 void ViewerApp::CenterImage(bool resetZoom) {
     if (resetZoom) {
         m_ctx.readingFit = false;
+        m_ctx.zoomMode = ZoomMode::Actual;
         m_ctx.zoomFactor = 1.0f;
     }
     m_ctx.offsetX = 0.0f;
@@ -19,6 +20,7 @@ void ViewerApp::CenterImage(bool resetZoom) {
 
 void ViewerApp::SetActualSize() {
     m_ctx.readingFit = false;
+    m_ctx.zoomMode = ZoomMode::Actual;
     m_ctx.zoomFactor = 1.0f;
     m_ctx.offsetX = 0.0f;
     m_ctx.offsetY = 0.0f;
@@ -27,6 +29,7 @@ void ViewerApp::SetActualSize() {
 
 void ViewerApp::SetZoomLevel(float zoom) {
     m_ctx.readingFit = false;
+    m_ctx.zoomMode = ZoomMode::Manual;
     m_ctx.zoomFactor = zoom;
     m_ctx.offsetX = 0.0f;
     m_ctx.offsetY = 0.0f;

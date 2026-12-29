@@ -79,6 +79,7 @@ enum class StrId {
     AdaptiveZoom,
     Ok,
     Cancel,
+    PreserveZoomBetweenImages,
 
     Count
 };
@@ -184,7 +185,8 @@ static const wchar_t* const g_translations[][15] = {
     /* DefaultZoomMode */    { L"Default Zoom Mode", L"Modo de zoom predeterminado", L"默认缩放模式", L"Mode de zoom par défaut", L"Standard-Zoommodus", L"Modo de zoom padrão", L"既定のズームモード", L"Режим масштаба по умолчанию", L"Modalità zoom predefinita", L"기본 확대/축소 모드", L"Режим масштабу за замовчуванням", L"Chế độ thu phóng mặc định", L"وضع التكبير الافتراضي", L"डिफ़ॉल्ट ज़ूम मोड", L"Domyślny tryb powiększenia" },
     /* AdaptiveZoom */        { L"Fit to Window (up to 100%)", L"Ajustar a la ventana (hasta el 100 %)", L"适应窗口（最高 100%）", L"Ajuster à la fenêtre (jusqu’à 100 %)", L"An Fenster anpassen (bis 100 %)", L"Ajustar à janela (até 100%)", L"ウィンドウに合わせる（最大100%）", L"По размеру окна (до 100%)", L"Adatta alla finestra (fino al 100%)", L"창에 맞추기 (최대 100%)", L"За розміром вікна (до 100%)", L"Vừa cửa sổ (tối đa 100%)", L"ملاءمة للنافذة (حتى 100%)", L"विंडो में फ़िट करें (100% तक)", L"Dopasuj do okna (do 100%)" },
     /* Ok */                 { L"OK", L"Aceptar", L"确定", L"OK", L"OK", L"OK", L"OK", L"ОК", L"OK", L"확인", L"ОК", L"OK", L"موافق", L"ठीक है", L"OK" },
-    /* Cancel */             { L"Cancel", L"Cancelar", L"取消", L"Annuler", L"Abbrechen", L"Cancelar", L"キャンセル", L"Отмена", L"Annulla", L"취소", L"Скасувати", L"Hủy", L"إلغاء", L"रद्द करें", L"Anuluj" }
+    /* Cancel */             { L"Cancel", L"Cancelar", L"取消", L"Annuler", L"Abbrechen", L"Cancelar", L"キャンセル", L"Отмена", L"Annulla", L"취소", L"Скасувати", L"Hủy", L"إلغاء", L"रद्द करें", L"Anuluj" },
+    /* PreserveZoomBetweenImages */ { L"Preserve zoom between images", L"Conservar el zoom entre imágenes", L"切换图像时保留缩放", L"Conserver le zoom entre les images", L"Zoom beim Bildwechsel beibehalten", L"Manter o zoom entre imagens", L"画像切り替え時にズームを維持", L"Сохранять масштаб при смене изображений", L"Mantieni lo zoom tra le immagini", L"이미지 전환 시 확대/축소 유지", L"Зберігати масштаб при зміні зображень", L"Giữ mức thu phóng khi chuyển ảnh", L"الاحتفاظ بالتكبير عند تبديل الصور", L"छवियाँ बदलते समय ज़ूम बनाए रखें", L"Zachowaj powiększenie przy zmianie obrazu" }
 };
 
 static_assert(

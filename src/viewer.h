@@ -88,10 +88,11 @@ enum class SortCriteria {
     ByFileSize = 2
 };
 
-enum class DefaultZoomMode {
+enum class ZoomMode {
     Fit = 0,
     Actual = 1,
-    Adaptive = 2
+    Adaptive = 2,
+    Manual
 };
 
 enum ActionID {
@@ -220,7 +221,9 @@ struct AppContext {
     std::wstring currentDirectory;
     SortCriteria currentSortCriteria = SortCriteria::ByName;
     bool isSortAscending = true;
-    DefaultZoomMode defaultZoomMode = DefaultZoomMode::Fit;
+    ZoomMode defaultZoomMode = ZoomMode::Fit;
+    ZoomMode zoomMode = ZoomMode::Fit;
+    bool hasShownImage = false;
 
     wil::unique_haccel hAccelTable;
 
@@ -315,6 +318,7 @@ struct AppContext {
     bool enableFadeAnimation = true;
     bool askToDelete = true;
     bool preserveZoomOnResize = false;
+    bool preserveZoomBetweenImages = false;
     bool wrapAroundNavigation = true;
     bool wheelNavigatesImages = false;
     FILETIME lastWriteTime = { 0 };
@@ -408,11 +412,13 @@ public:
     void Render();
     void CreateDeviceResources();
     void DiscardDeviceResources();
-    void FitImageToWindow(bool automatic = false);
+    void FitImageToWindow(ZoomMode mode = ZoomMode::Fit);
+    void UpdateZoomOnResize();
+    void ApplyZoomForNewImage(bool backwards);
     enum class ReadingPosition { Top, Bottom, Keep };
     void FitReadingPage(ReadingPosition position);
     bool StepReadingPage(int direction);
-    bool GetReadingPageSize(float& zoom, float& viewportHeight, float& pageHeight);
+    bool GetReadingPageSize(float& fitZoom, float& viewportHeight, UINT& imageHeight);
     void ZoomImage(float factor, POINT pt);
     void RotateImage(bool clockwise);
     void FlipImage();

@@ -83,6 +83,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
         if (m_ctx.readingMode) FitImageToWindow();
         else {
             m_ctx.readingMode = true;
+            m_ctx.readingFit = true;
             FitReadingPage(ReadingPosition::Top);
         }
         break;
@@ -683,14 +684,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
                 }
             }
         }
-        if (wParam != SIZE_MINIMIZED) {
-            if (!m_ctx.isLoading) {
-                if (m_ctx.readingFit || !m_ctx.preserveZoomOnResize) {
-                    FitImageToWindow(true);
-                }
-                InvalidateRect(hWnd, nullptr, FALSE);
-            }
-        }
+        if (wParam != SIZE_MINIMIZED) UpdateZoomOnResize();
         break;
     case WM_DESTROY:
         KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);

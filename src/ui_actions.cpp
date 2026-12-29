@@ -188,9 +188,11 @@ void ViewerApp::HandlePaste() {
                         m_ctx.originalContainerFormat = GUID_ContainerFormatPng;
                         m_ctx.isOsdCacheValid = false;
 
-                        m_ctx.zoomFactor = 1.0f;
-                        m_ctx.offsetX = 0;
-                        m_ctx.offsetY = 0;
+                        if (m_ctx.preserveZoomBetweenImages) ApplyZoomForNewImage(false);
+                        else {
+                            SetActualSize();
+                            m_ctx.hasShownImage = true;
+                        }
 
                         // stop animations
                         KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);

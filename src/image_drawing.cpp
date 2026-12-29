@@ -516,13 +516,10 @@ void ViewerApp::Render() {
     }
 }
 
-void ViewerApp::FitImageToWindow(bool automatic) {
-    if (automatic && m_ctx.readingMode) {
-        if (m_ctx.readingFit) FitReadingPage(ReadingPosition::Keep);
-        return;
-    }
+void ViewerApp::FitImageToWindow(ZoomMode mode) {
     m_ctx.readingMode = false;
     m_ctx.readingFit = false;
+    m_ctx.zoomMode = mode;
 
     UINT imgWidth, imgHeight;
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
@@ -542,7 +539,7 @@ void ViewerApp::FitImageToWindow(bool automatic) {
 
     if (imageWidth <= 0 || imageHeight <= 0) return;
     m_ctx.zoomFactor = std::min(clientWidth / imageWidth, clientHeight / imageHeight);
-    if (automatic && !m_ctx.isDownscaled && m_ctx.defaultZoomMode == DefaultZoomMode::Adaptive) {
+    if (mode == ZoomMode::Adaptive && !m_ctx.isDownscaled) {
         m_ctx.zoomFactor = std::min(1.0f, m_ctx.zoomFactor);
     }
     m_ctx.offsetX = 0.0f;
@@ -550,7 +547,37 @@ void ViewerApp::FitImageToWindow(bool automatic) {
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
-bool ViewerApp::GetReadingPageSize(float& zoom, float& viewportHeight, float& pageHeight) {
+void ViewerApp::UpdateZoomOnResize() {
+    if (m_ctx.isLoading) return;
+
+    if (m_ctx.readingFit) {
+        FitReadingPage(ReadingPosition::Keep);
+    }
+    else if (!m_ctx.preserveZoomOnResize && !m_ctx.readingMode) {
+        const ZoomMode mode = m_ctx.preserveZoomBetweenImages ? m_ctx.zoomMode : m_ctx.defaultZoomMode;
+        FitImageToWindow(mode == ZoomMode::Adaptive ? ZoomMode::Adaptive : ZoomMode::Fit);
+    }
+    InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+}
+
+void ViewerApp::ApplyZoomForNewImage(bool backwards) {
+    if (m_ctx.readingMode && (m_ctx.readingFit || !m_ctx.preserveZoomBetweenImages)) {
+        FitReadingPage(backwards ? ReadingPosition::Bottom : ReadingPosition::Top);
+    }
+    else {
+        const ZoomMode mode = m_ctx.preserveZoomBetweenImages && m_ctx.hasShownImage ?
+            m_ctx.zoomMode : m_ctx.defaultZoomMode;
+        switch (mode) {
+        case ZoomMode::Fit:
+        case ZoomMode::Adaptive: FitImageToWindow(mode); break;
+        case ZoomMode::Actual: SetActualSize(); break;
+        case ZoomMode::Manual: SetZoomLevel(m_ctx.zoomFactor); break;
+        }
+    }
+    m_ctx.hasShownImage = true;
+}
+
+bool ViewerApp::GetReadingPageSize(float& fitZoom, float& viewportHeight, UINT& imageHeight) {
     UINT width, height;
     RECT client{};
     if (!GetCurrentImageSize(&width, &height) || !width || !height ||
@@ -559,17 +586,20 @@ bool ViewerApp::GetReadingPageSize(float& zoom, float& viewportHeight, float& pa
     if (m_ctx.rotationAngle == 90 || m_ctx.rotationAngle == 270) {
         std::swap(width, height);
     }
-    zoom = static_cast<float>(client.right - client.left) / width;
+    fitZoom = static_cast<float>(client.right - client.left) / width;
     viewportHeight = static_cast<float>(client.bottom - client.top);
-    pageHeight = height * zoom;
+    imageHeight = height;
     return true;
 }
 
 void ViewerApp::FitReadingPage(ReadingPosition position) {
-    float zoom, viewportHeight, pageHeight;
-    if (!GetReadingPageSize(zoom, viewportHeight, pageHeight)) return;
+    float fitZoom, viewportHeight;
+    UINT imageHeight;
+    if (!GetReadingPageSize(fitZoom, viewportHeight, imageHeight)) return;
 
-    const float top = (pageHeight - viewportHeight) / 2.0f;
+    const bool keepZoom = position == ReadingPosition::Keep && m_ctx.preserveZoomOnResize;
+    const float zoom = keepZoom ? m_ctx.zoomFactor : fitZoom;
+    const float top = (imageHeight * zoom - viewportHeight) / 2.0f;
     switch (position) {
     case ReadingPosition::Top: m_ctx.offsetY = top; break;
     case ReadingPosition::Bottom: m_ctx.offsetY = -top; break;
@@ -578,22 +608,24 @@ void ViewerApp::FitReadingPage(ReadingPosition position) {
         break;
     }
     m_ctx.zoomFactor = zoom;
-    m_ctx.offsetX = 0.0f;
+    if (!keepZoom) m_ctx.offsetX = 0.0f;
     m_ctx.readingFit = true;
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
 bool ViewerApp::StepReadingPage(int direction) {
-    float zoom, viewportHeight, pageHeight;
-    if (!GetReadingPageSize(zoom, viewportHeight, pageHeight) || pageHeight <= viewportHeight) return false;
+    float fitZoom, viewportHeight;
+    UINT imageHeight;
+    if (!GetReadingPageSize(fitZoom, viewportHeight, imageHeight)) return false;
 
+    const float pageHeight = imageHeight * m_ctx.zoomFactor;
+    if (pageHeight <= viewportHeight) return false;
     const float top = (pageHeight - viewportHeight) / 2.0f;
     const float edge = direction > 0 ? -top : top;
     if (std::abs(m_ctx.offsetY - edge) < 0.5f) return false;
 
     const float step = viewportHeight * (m_ctx.readingStepPercent / 100.0f);
     m_ctx.offsetY = std::clamp(m_ctx.offsetY - direction * step, -top, top);
-    m_ctx.offsetX = 0.0f;
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
     return true;
 }
@@ -612,7 +644,10 @@ void ViewerApp::ZoomImage(float factor, POINT pt) {
 
     float newZoomFactor = m_ctx.zoomFactor * factor;
     newZoomFactor = std::max(0.01f, std::min(100.0f, newZoomFactor));
-    if (newZoomFactor != m_ctx.zoomFactor) m_ctx.readingFit = false;
+    if (newZoomFactor != m_ctx.zoomFactor) {
+        m_ctx.readingFit = false;
+        m_ctx.zoomMode = ZoomMode::Manual;
+    }
 
     float mouseXAfterZoom = mouseXBeforeZoom * (newZoomFactor / m_ctx.zoomFactor);
     float mouseYAfterZoom = mouseYBeforeZoom * (newZoomFactor / m_ctx.zoomFactor);

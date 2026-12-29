@@ -89,7 +89,7 @@ static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
     const auto exStyle = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_EXSTYLE));
 
     // Match the client dimensions of IDD_PREFERENCES_DIALOG in Resource.rc.
-    RECT content{ 0, 0, 250, 400 };
+    RECT content{ 0, 0, 250, 415 };
     MapDialogRect(dialog, &content);
     RECT frame = content;
     AdjustWindowRectExForDpi(&frame, style & ~(WS_VSCROLL | WS_HSCROLL), FALSE, exStyle, dpi);
@@ -153,6 +153,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_CHECK_SHOW_OSD, Tr(StrId::ShowOsd));
     SetDlgItemTextW(hDlg, IDC_CHECK_ASK_DELETE, Tr(StrId::AskBeforeDelete));
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM, Tr(StrId::PreserveZoom));
+    SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, Tr(StrId::PreserveZoomBetweenImages));
     SetDlgItemTextW(hDlg, IDC_CHECK_WRAP_AROUND, Tr(StrId::WrapAround));
     SetDlgItemTextW(hDlg, IDC_CHECK_WHEEL_NAVIGATION, Tr(StrId::WheelNavigation));
     SetDlgItemTextW(hDlg, IDC_BTN_REGISTER_ASSOC, Tr(StrId::RegisterDefaultApp));
@@ -205,12 +206,13 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         setCheck(IDC_CHECK_SHOW_OSD, ctx.isOsdVisible);
         setCheck(IDC_CHECK_ASK_DELETE, ctx.askToDelete);
         setCheck(IDC_CHECK_PRESERVE_ZOOM, ctx.preserveZoomOnResize);
+        setCheck(IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, ctx.preserveZoomBetweenImages);
         setCheck(IDC_CHECK_WRAP_AROUND, ctx.wrapAroundNavigation);
         setCheck(IDC_CHECK_WHEEL_NAVIGATION, ctx.wheelNavigatesImages);
 
-        setCheck(IDC_RADIO_ZOOM_FIT, ctx.defaultZoomMode == DefaultZoomMode::Fit);
-        setCheck(IDC_RADIO_ZOOM_ACTUAL, ctx.defaultZoomMode == DefaultZoomMode::Actual);
-        setCheck(IDC_RADIO_ZOOM_ADAPTIVE, ctx.defaultZoomMode == DefaultZoomMode::Adaptive);
+        setCheck(IDC_RADIO_ZOOM_FIT, ctx.defaultZoomMode == ZoomMode::Fit);
+        setCheck(IDC_RADIO_ZOOM_ACTUAL, ctx.defaultZoomMode == ZoomMode::Actual);
+        setCheck(IDC_RADIO_ZOOM_ADAPTIVE, ctx.defaultZoomMode == ZoomMode::Adaptive);
 
         ApplyPreferencesTranslations(hDlg);
 
@@ -340,17 +342,18 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             ctx.isOsdVisible = (IsDlgButtonChecked(hDlg, IDC_CHECK_SHOW_OSD) == BST_CHECKED);
             ctx.askToDelete = (IsDlgButtonChecked(hDlg, IDC_CHECK_ASK_DELETE) == BST_CHECKED);
             ctx.preserveZoomOnResize = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM) == BST_CHECKED);
+            ctx.preserveZoomBetweenImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES) == BST_CHECKED);
             ctx.wrapAroundNavigation = (IsDlgButtonChecked(hDlg, IDC_CHECK_WRAP_AROUND) == BST_CHECKED);
             ctx.wheelNavigatesImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_WHEEL_NAVIGATION) == BST_CHECKED);
 
             if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_FIT)) {
-                ctx.defaultZoomMode = DefaultZoomMode::Fit;
+                ctx.defaultZoomMode = ZoomMode::Fit;
             }
             else if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_ACTUAL)) {
-                ctx.defaultZoomMode = DefaultZoomMode::Actual;
+                ctx.defaultZoomMode = ZoomMode::Actual;
             }
             else if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_ADAPTIVE)) {
-                ctx.defaultZoomMode = DefaultZoomMode::Adaptive;
+                ctx.defaultZoomMode = ZoomMode::Adaptive;
             }
 
             HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_LANGUAGE);

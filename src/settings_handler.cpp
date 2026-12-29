@@ -22,6 +22,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     m_ctx.isOsdVisible = getInt(L"Settings", L"ShowOSD", 0) == 1;
     m_ctx.askToDelete = getInt(L"Settings", L"AskToDelete", 1) == 1;
     m_ctx.preserveZoomOnResize = getInt(L"Settings", L"PreserveZoomOnResize", 0) == 1;
+    m_ctx.preserveZoomBetweenImages = getInt(L"Settings", L"PreserveZoomBetweenImages", 0) == 1;
     m_ctx.wrapAroundNavigation = getInt(L"Settings", L"WrapAround", 1) == 1;
     m_ctx.wheelNavigatesImages = getInt(L"Settings", L"WheelNavigatesImages", 0) == 1;
     m_ctx.isAutoRefresh = getInt(L"Settings", L"AutoRefresh", 0) == 1;
@@ -35,7 +36,8 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
         ? BackgroundColor::Grey : static_cast<BackgroundColor>(bgChoice);
 
     int zoomChoice = getInt(L"Settings", L"DefaultZoomMode", 0);
-    m_ctx.defaultZoomMode = static_cast<DefaultZoomMode>((zoomChoice < 0 || zoomChoice > static_cast<int>(DefaultZoomMode::Adaptive)) ? 0 : zoomChoice);
+    m_ctx.defaultZoomMode = (zoomChoice < 0 || zoomChoice > static_cast<int>(ZoomMode::Adaptive)) ?
+        ZoomMode::Fit : static_cast<ZoomMode>(zoomChoice);
 
     int sortChoice = getInt(L"Settings", L"SortCriteria", 0);
     m_ctx.currentSortCriteria = static_cast<SortCriteria>((sortChoice < 0 || sortChoice > 2) ? 0 : sortChoice);
@@ -83,6 +85,7 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
     writeInt(L"Settings", L"ShowOSD", m_ctx.isOsdVisible ? 1 : 0);
     writeInt(L"Settings", L"AskToDelete", m_ctx.askToDelete ? 1 : 0);
     writeInt(L"Settings", L"PreserveZoomOnResize", m_ctx.preserveZoomOnResize ? 1 : 0);
+    writeInt(L"Settings", L"PreserveZoomBetweenImages", m_ctx.preserveZoomBetweenImages ? 1 : 0);
     writeInt(L"Settings", L"WrapAround", m_ctx.wrapAroundNavigation ? 1 : 0);
     writeInt(L"Settings", L"WheelNavigatesImages", m_ctx.wheelNavigatesImages ? 1 : 0);
     writeInt(L"Settings", L"AutoRefresh", m_ctx.isAutoRefresh ? 1 : 0);
