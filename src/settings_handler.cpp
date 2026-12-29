@@ -35,7 +35,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
         ? BackgroundColor::Grey : static_cast<BackgroundColor>(bgChoice);
 
     int zoomChoice = getInt(L"Settings", L"DefaultZoomMode", 0);
-    m_ctx.defaultZoomMode = static_cast<DefaultZoomMode>((zoomChoice < 0 || zoomChoice > 1) ? 0 : zoomChoice);
+    m_ctx.defaultZoomMode = static_cast<DefaultZoomMode>((zoomChoice < 0 || zoomChoice > static_cast<int>(DefaultZoomMode::Adaptive)) ? 0 : zoomChoice);
 
     int sortChoice = getInt(L"Settings", L"SortCriteria", 0);
     m_ctx.currentSortCriteria = static_cast<SortCriteria>((sortChoice < 0 || sortChoice > 2) ? 0 : sortChoice);

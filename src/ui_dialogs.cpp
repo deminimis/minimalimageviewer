@@ -162,6 +162,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_STATIC_ZOOM_GROUP, Tr(StrId::DefaultZoomMode));
     SetDlgItemTextW(hDlg, IDC_RADIO_ZOOM_FIT, Tr(StrId::FitToWindow));
     SetDlgItemTextW(hDlg, IDC_RADIO_ZOOM_ACTUAL, Tr(StrId::ActualSize));
+    SetDlgItemTextW(hDlg, IDC_RADIO_ZOOM_ADAPTIVE, Tr(StrId::AdaptiveZoom));
 
     SetDlgItemTextW(hDlg, IDOK, Tr(StrId::Ok));
     SetDlgItemTextW(hDlg, IDCANCEL, Tr(StrId::Cancel));
@@ -207,14 +208,9 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         setCheck(IDC_CHECK_WRAP_AROUND, ctx.wrapAroundNavigation);
         setCheck(IDC_CHECK_WHEEL_NAVIGATION, ctx.wheelNavigatesImages);
 
-        CheckRadioButton(
-            hDlg,
-            IDC_RADIO_ZOOM_FIT,
-            IDC_RADIO_ZOOM_ACTUAL,
-            ctx.defaultZoomMode == DefaultZoomMode::Fit
-            ? IDC_RADIO_ZOOM_FIT
-            : IDC_RADIO_ZOOM_ACTUAL
-        );
+        setCheck(IDC_RADIO_ZOOM_FIT, ctx.defaultZoomMode == DefaultZoomMode::Fit);
+        setCheck(IDC_RADIO_ZOOM_ACTUAL, ctx.defaultZoomMode == DefaultZoomMode::Actual);
+        setCheck(IDC_RADIO_ZOOM_ADAPTIVE, ctx.defaultZoomMode == DefaultZoomMode::Adaptive);
 
         ApplyPreferencesTranslations(hDlg);
 
@@ -352,6 +348,9 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             }
             else if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_ACTUAL)) {
                 ctx.defaultZoomMode = DefaultZoomMode::Actual;
+            }
+            else if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_ADAPTIVE)) {
+                ctx.defaultZoomMode = DefaultZoomMode::Adaptive;
             }
 
             HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_LANGUAGE);

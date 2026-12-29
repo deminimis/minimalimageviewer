@@ -650,7 +650,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         if (wParam != SIZE_MINIMIZED) {
             if (!m_ctx.isLoading) {
                 if (!m_ctx.preserveZoomOnResize) {
-                    FitImageToWindow();
+                    FitImageToWindow(true);
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);
             }

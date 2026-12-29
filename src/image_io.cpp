@@ -1030,7 +1030,7 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
             SetActualSize();
         }
         else {
-            FitImageToWindow();
+            FitImageToWindow(true);
         }
 
         UpdateWindowTitle();

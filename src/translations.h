@@ -76,6 +76,7 @@ enum class StrId {
     WheelNavigation,
     RegisterDefaultApp,
     DefaultZoomMode,
+    AdaptiveZoom,
     Ok,
     Cancel,
 
@@ -181,6 +182,7 @@ static const wchar_t* const g_translations[][15] = {
     /* WheelNavigation */   { L"Use mouse wheel to switch images", L"Cambiar de imagen con la rueda del ratón", L"使用鼠标滚轮切换图像", L"Changer d’image avec la molette", L"Mit dem Mausrad zwischen Bildern wechseln", L"Trocar de imagem com a roda do rato", L"マウスホイールで画像を切り替える", L"Переключать изображения колёсиком мыши", L"Cambia immagine con la rotellina del mouse", L"마우스 휠로 이미지 전환", L"Перемикати зображення коліщатком миші", L"Dùng con lăn chuột để chuyển ảnh", L"استخدام عجلة الماوس للتنقل بين الصور", L"माउस व्हील से छवियाँ बदलें", L"Zmieniaj obrazy kółkiem myszy" },
     /* RegisterDefaultApp */ { L"Register as Default App (Portable)", L"Registrar como aplicación predeterminada (Portátil)", L"注册为默认应用（便携版）", L"Enregistrer comme application par défaut (Portable)", L"Als Standard-App registrieren (Portable)", L"Registrar como aplicativo padrão (Portátil)", L"既定のアプリとして登録（ポータブル）", L"Зарегистрировать как приложение по умолчанию (Портативная версия)", L"Registra come app predefinita (Portatile)", L"기본 앱으로 등록 (포터블)", L"Зареєструвати як програму за замовчуванням (Портативна)", L"Đăng ký làm ứng dụng mặc định (Di động)", L"التسجيل كتطبيق افتراضي (محمول)", L"डिफ़ॉल्ट ऐप के रूप में पंजीकृत करें (पोर्टेबल)", L"Zarejestruj jako aplikację domyślną (Przenośna)" },
     /* DefaultZoomMode */    { L"Default Zoom Mode", L"Modo de zoom predeterminado", L"默认缩放模式", L"Mode de zoom par défaut", L"Standard-Zoommodus", L"Modo de zoom padrão", L"既定のズームモード", L"Режим масштаба по умолчанию", L"Modalità zoom predefinita", L"기본 확대/축소 모드", L"Режим масштабу за замовчуванням", L"Chế độ thu phóng mặc định", L"وضع التكبير الافتراضي", L"डिफ़ॉल्ट ज़ूम मोड", L"Domyślny tryb powiększenia" },
+    /* AdaptiveZoom */        { L"Fit to Window (up to 100%)", L"Ajustar a la ventana (hasta el 100 %)", L"适应窗口（最高 100%）", L"Ajuster à la fenêtre (jusqu’à 100 %)", L"An Fenster anpassen (bis 100 %)", L"Ajustar à janela (até 100%)", L"ウィンドウに合わせる（最大100%）", L"По размеру окна (до 100%)", L"Adatta alla finestra (fino al 100%)", L"창에 맞추기 (최대 100%)", L"За розміром вікна (до 100%)", L"Vừa cửa sổ (tối đa 100%)", L"ملاءمة للنافذة (حتى 100%)", L"विंडो में फ़िट करें (100% तक)", L"Dopasuj do okna (do 100%)" },
     /* Ok */                 { L"OK", L"Aceptar", L"确定", L"OK", L"OK", L"OK", L"OK", L"ОК", L"OK", L"확인", L"ОК", L"OK", L"موافق", L"ठीक है", L"OK" },
     /* Cancel */             { L"Cancel", L"Cancelar", L"取消", L"Annuler", L"Abbrechen", L"Cancelar", L"キャンセル", L"Отмена", L"Annulla", L"취소", L"Скасувати", L"Hủy", L"إلغاء", L"रद्द करें", L"Anuluj" }
 };

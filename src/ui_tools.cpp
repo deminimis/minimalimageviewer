@@ -76,7 +76,7 @@ void ViewerApp::ToggleFullScreen() {
     }
 
     if (!m_ctx.preserveZoomOnResize) {
-        FitImageToWindow();
+        FitImageToWindow(true);
     }
     else {
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);

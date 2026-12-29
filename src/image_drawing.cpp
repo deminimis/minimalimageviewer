@@ -497,7 +497,7 @@ void ViewerApp::Render() {
     }
 }
 
-void ViewerApp::FitImageToWindow() {
+void ViewerApp::FitImageToWindow(bool automatic) {
     UINT imgWidth, imgHeight;
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
 
@@ -516,6 +516,9 @@ void ViewerApp::FitImageToWindow() {
 
     if (imageWidth <= 0 || imageHeight <= 0) return;
     m_ctx.zoomFactor = std::min(clientWidth / imageWidth, clientHeight / imageHeight);
+    if (automatic && !m_ctx.isDownscaled && m_ctx.defaultZoomMode == DefaultZoomMode::Adaptive) {
+        m_ctx.zoomFactor = std::min(1.0f, m_ctx.zoomFactor);
+    }
     m_ctx.offsetX = 0.0f;
     m_ctx.offsetY = 0.0f;
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);

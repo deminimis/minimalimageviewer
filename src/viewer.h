@@ -90,7 +90,8 @@ enum class SortCriteria {
 
 enum class DefaultZoomMode {
     Fit = 0,
-    Actual = 1
+    Actual = 1,
+    Adaptive = 2
 };
 
 enum ActionID {
@@ -404,7 +405,7 @@ public:
     void Render();
     void CreateDeviceResources();
     void DiscardDeviceResources();
-    void FitImageToWindow();
+    void FitImageToWindow(bool automatic = false);
     void ZoomImage(float factor, POINT pt);
     void RotateImage(bool clockwise);
     void FlipImage();
