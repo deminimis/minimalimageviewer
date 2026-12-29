@@ -52,6 +52,13 @@
 #define IDM_SLIDESHOW               1076
 #define IDM_SET_WALLPAPER           1077
 #define IDM_OPEN_WITH               1078
+#define IDM_READING_MODE            1079
+#define IDM_READING_STEP_75         1081
+#define IDM_READING_STEP_90         1082
+#define IDM_READING_STEP_100        1083
+#define IDM_READING_STEP_25         1084
+#define IDM_READING_STEP_50         1085
+#define IDM_READING_STEP_80         1086
 
 #define IDD_RESIZE_DIALOG           201
 #define IDC_EDIT_WIDTH              2001

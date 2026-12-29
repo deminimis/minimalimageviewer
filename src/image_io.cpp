@@ -995,7 +995,6 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
                 SetTimer(m_ctx.hWnd, ANIMATION_TIMER_ID, m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame], nullptr);
             }
         }
-        m_ctx.startAtEnd = false;
         m_ctx.stagedFrames.clear();
         m_ctx.stagedDelays.clear();
         m_ctx.stagedSvgData.clear();
@@ -1026,12 +1025,16 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
         if (m_ctx.preserveView) {
             m_ctx.preserveView = false;
         }
+        else if (m_ctx.readingMode) {
+            FitReadingPage(m_ctx.startAtEnd ? ReadingPosition::Bottom : ReadingPosition::Top);
+        }
         else if (m_ctx.defaultZoomMode == DefaultZoomMode::Actual) {
             SetActualSize();
         }
         else {
             FitImageToWindow(true);
         }
+        m_ctx.startAtEnd = false;
 
         UpdateWindowTitle();
 

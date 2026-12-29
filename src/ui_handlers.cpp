@@ -54,8 +54,15 @@ void ViewerApp::HandleCommand(WORD cmd) {
         break;
     case IDM_COPY:          HandleCopy(); break;
     case IDM_PASTE:         HandlePaste(); break;
-    case IDM_NEXT_IMG:      NavigateImage(1, m_ctx.wrapAroundNavigation); break;
-    case IDM_PREV_IMG:      NavigateImage(-1, m_ctx.wrapAroundNavigation); break;
+    case IDM_NEXT_IMG:
+    case IDM_PREV_IMG: {
+        const int direction = cmd == IDM_NEXT_IMG ? 1 : -1;
+        if (m_ctx.readingMode && m_ctx.isLoading) break;
+        if (!m_ctx.readingFit || m_ctx.isCropMode || !StepReadingPage(direction)) {
+            NavigateImage(direction, m_ctx.wrapAroundNavigation);
+        }
+        break;
+    }
     case IDM_ZOOM_IN: {
         RECT cr; GetClientRect(m_ctx.hWnd, &cr);
         POINT centerPt = { (cr.right - cr.left) / 2, (cr.bottom - cr.top) / 2 };
@@ -72,6 +79,19 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_ZOOM_200:      SetZoomLevel(2.0f); break;
     case IDM_ZOOM_300:      SetZoomLevel(3.0f); break;
     case IDM_FIT_TO_WINDOW: FitImageToWindow(); break;
+    case IDM_READING_MODE:
+        if (m_ctx.readingMode) FitImageToWindow();
+        else {
+            m_ctx.readingMode = true;
+            FitReadingPage(ReadingPosition::Top);
+        }
+        break;
+    case IDM_READING_STEP_25:  m_ctx.readingStepPercent = 25; break;
+    case IDM_READING_STEP_50:  m_ctx.readingStepPercent = 50; break;
+    case IDM_READING_STEP_75:  m_ctx.readingStepPercent = 75; break;
+    case IDM_READING_STEP_80:  m_ctx.readingStepPercent = 80; break;
+    case IDM_READING_STEP_90:  m_ctx.readingStepPercent = 90; break;
+    case IDM_READING_STEP_100: m_ctx.readingStepPercent = 100; break;
     case IDM_FULLSCREEN:    ToggleFullScreen(); break;
     case IDM_DELETE_IMG:    DeleteCurrentImage(); break;
     case IDM_EXIT:
@@ -265,6 +285,22 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     AppendMenuW(hViewMenu, MF_STRING, IDM_ZOOM_200, Tr(StrId::Zoom200));
     AppendMenuW(hViewMenu, MF_STRING, IDM_ZOOM_300, Tr(StrId::Zoom300));
     addAction(hViewMenu, IDM_FIT_TO_WINDOW, Act_Fit, Tr(StrId::FitToWindow));
+    AppendMenuW(hViewMenu, MF_STRING | (m_ctx.readingMode ? MF_CHECKED : MF_UNCHECKED),
+        IDM_READING_MODE, L"Reading Mode");
+    if (m_ctx.readingMode) {
+        HMENU hReadingStep = CreatePopupMenu();
+        const auto addStep = [&](UINT command, int percent, const wchar_t* label) {
+            const UINT checked = m_ctx.readingStepPercent == percent ? MF_CHECKED : MF_UNCHECKED;
+            AppendMenuW(hReadingStep, MF_STRING | checked, command, label);
+        };
+        addStep(IDM_READING_STEP_25, 25, L"25%");
+        addStep(IDM_READING_STEP_50, 50, L"50%");
+        addStep(IDM_READING_STEP_75, 75, L"75%");
+        addStep(IDM_READING_STEP_80, 80, L"80%");
+        addStep(IDM_READING_STEP_90, 90, L"90%");
+        addStep(IDM_READING_STEP_100, 100, L"100%");
+        AppendMenuW(hViewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hReadingStep), L"Reading Scroll Step");
+    }
     AppendMenuW(hViewMenu, MF_SEPARATOR, 0, nullptr);
     addAction(hViewMenu, IDM_FULLSCREEN, Act_Fullscreen, Tr(StrId::FullScreen));
     addAction(hViewMenu, IDM_SLIDESHOW, Act_Slideshow, Tr(StrId::ToggleSlideshow));
@@ -649,7 +685,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         if (wParam != SIZE_MINIMIZED) {
             if (!m_ctx.isLoading) {
-                if (!m_ctx.preserveZoomOnResize) {
+                if (m_ctx.readingFit || !m_ctx.preserveZoomOnResize) {
                     FitImageToWindow(true);
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);

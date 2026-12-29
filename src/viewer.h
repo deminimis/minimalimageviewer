@@ -204,6 +204,9 @@ struct AppContext {
     int rotationAngle = 0;
     float offsetX = 0.0f;
     float offsetY = 0.0f;
+    bool readingMode = false;
+    bool readingFit = false;
+    int readingStepPercent = 90;
     bool isFullScreen = false;
     LONG savedStyle = 0;
     WINDOWPLACEMENT windowPlacement = { sizeof(WINDOWPLACEMENT) };
@@ -406,6 +409,10 @@ public:
     void CreateDeviceResources();
     void DiscardDeviceResources();
     void FitImageToWindow(bool automatic = false);
+    enum class ReadingPosition { Top, Bottom, Keep };
+    void FitReadingPage(ReadingPosition position);
+    bool StepReadingPage(int direction);
+    bool GetReadingPageSize(float& zoom, float& viewportHeight, float& pageHeight);
     void ZoomImage(float factor, POINT pt);
     void RotateImage(bool clockwise);
     void FlipImage();

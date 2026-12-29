@@ -223,15 +223,25 @@ void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget) {
     renderTarget->DrawTextLayout(D2D1::Point2F(textRect.left, textRect.top), textLayout.Get(), m_ctx.textBrush.Get());
 }
 
+static bool IsIntegerZoom(float zoom) {
+    return zoom >= 1.0f && zoom == std::floor(zoom);
+}
+
 static D2D1::Matrix3x2F BitmapTransform(const AppContext& ctx, D2D1_SIZE_F bitmapSize,
     D2D1_SIZE_F viewport, float ratioX, float ratioY) {
     auto center = D2D1::Point2F(bitmapSize.width / 2, bitmapSize.height / 2);
     float scaleX = (ctx.isFlippedHorizontal ? -ctx.zoomFactor : ctx.zoomFactor) / ratioX;
     float scaleY = ctx.zoomFactor / ratioY;
-    return D2D1::Matrix3x2F::Rotation(static_cast<float>(ctx.rotationAngle), center) *
+    auto transform = D2D1::Matrix3x2F::Rotation(static_cast<float>(ctx.rotationAngle), center) *
         D2D1::Matrix3x2F::Scale(scaleX, scaleY, center) *
         D2D1::Matrix3x2F::Translation(viewport.width / 2 - center.x + ctx.offsetX,
             viewport.height / 2 - center.y + ctx.offsetY);
+    if (!ctx.isSvg && IsIntegerZoom(ctx.zoomFactor)) {
+        // Centering can put bitmap edges between device pixels, even at 100%.
+        transform._31 = std::round(transform._31);
+        transform._32 = std::round(transform._32);
+    }
+    return transform;
 }
 
 void ViewerApp::Render() {
@@ -379,26 +389,35 @@ void ViewerApp::Render() {
                 }
             }
             else {
-                bool isIntegerZoom = (m_ctx.zoomFactor > 1.01f && std::abs(m_ctx.zoomFactor - std::round(m_ctx.zoomFactor)) < 0.001f);
-                D2D1_BITMAP_INTERPOLATION_MODE interpModeBmp = (!m_ctx.smoothScaling || isIntegerZoom) ?
-                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR : D2D1_BITMAP_INTERPOLATION_MODE_LINEAR;
+                const bool nearest = !m_ctx.smoothScaling || IsIntegerZoom(m_ctx.zoomFactor);
+                const auto detailInterpolation = nearest ? D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR :
+                    D2D1_INTERPOLATION_MODE_CUBIC;
+                const auto bitmapInterpolation = m_ctx.isDownscaled && !nearest ?
+                    D2D1_INTERPOLATION_MODE_LINEAR : detailInterpolation;
 
                 // Draw base bitmap 
                 m_ctx.renderTarget->DrawBitmap(
                     bitmapToDraw.Get(), nullptr, opacity,
-                    interpModeBmp
+                    bitmapInterpolation, nullptr, nullptr
                 );
 
                 // Hardware-Accelerated Deep Zoom
-                bool useHighRes = m_ctx.isDownscaled && m_ctx.zoomFactor > m_ctx.downscaleRatio && m_ctx.wicStream && !m_ctx.rawFileData.empty() && !m_ctx.isFading;
+                bool useHighRes = m_ctx.isDownscaled && m_ctx.zoomFactor > m_ctx.downscaleRatio && m_ctx.wicStream &&
+                    !m_ctx.rawFileData.empty() && !m_ctx.isFading;
                 if (useHighRes) {
                     ComPtr<ID2D1DeviceContext5> dc5;
                     if (SUCCEEDED(m_ctx.renderTarget->QueryInterface(IID_PPV_ARGS(&dc5)))) {
 
                         // Natively initialize virtualized image source on demand
                         if (!m_ctx.highResImageSource) {
+                            // The preview decoder can leave its stream positioned inside the file.
+                            ComPtr<IWICStream> detailStream;
                             ComPtr<IWICBitmapDecoder> decoder;
-                            if (SUCCEEDED(m_ctx.wicFactory->CreateDecoderFromStream(m_ctx.wicStream.Get(), NULL, WICDecodeMetadataCacheOnDemand, &decoder))) {
+                            if (SUCCEEDED(m_ctx.wicFactory->CreateStream(&detailStream)) &&
+                                SUCCEEDED(detailStream->InitializeFromMemory(
+                                    m_ctx.rawFileData.data(), static_cast<DWORD>(m_ctx.rawFileData.size()))) &&
+                                SUCCEEDED(m_ctx.wicFactory->CreateDecoderFromStream(
+                                    detailStream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) {
                                 ComPtr<IWICBitmapFrameDecode> frame;
                                 if (SUCCEEDED(decoder->GetFrame(0, &frame))) {
                                     ComPtr<IWICFormatConverter> converter;
@@ -428,7 +447,7 @@ void ViewerApp::Render() {
                                 m_ctx.highResImageSource.Get(),
                                 nullptr,
                                 nullptr,
-                                D2D1_INTERPOLATION_MODE_LINEAR,
+                                detailInterpolation,
                                 D2D1_COMPOSITE_MODE_SOURCE_OVER
                             );
 
@@ -498,6 +517,13 @@ void ViewerApp::Render() {
 }
 
 void ViewerApp::FitImageToWindow(bool automatic) {
+    if (automatic && m_ctx.readingMode) {
+        if (m_ctx.readingFit) FitReadingPage(ReadingPosition::Keep);
+        return;
+    }
+    m_ctx.readingMode = false;
+    m_ctx.readingFit = false;
+
     UINT imgWidth, imgHeight;
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
 
@@ -524,6 +550,54 @@ void ViewerApp::FitImageToWindow(bool automatic) {
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
+bool ViewerApp::GetReadingPageSize(float& zoom, float& viewportHeight, float& pageHeight) {
+    UINT width, height;
+    RECT client{};
+    if (!GetCurrentImageSize(&width, &height) || !width || !height ||
+        !GetClientRect(m_ctx.hWnd, &client) || IsRectEmpty(&client)) return false;
+
+    if (m_ctx.rotationAngle == 90 || m_ctx.rotationAngle == 270) {
+        std::swap(width, height);
+    }
+    zoom = static_cast<float>(client.right - client.left) / width;
+    viewportHeight = static_cast<float>(client.bottom - client.top);
+    pageHeight = height * zoom;
+    return true;
+}
+
+void ViewerApp::FitReadingPage(ReadingPosition position) {
+    float zoom, viewportHeight, pageHeight;
+    if (!GetReadingPageSize(zoom, viewportHeight, pageHeight)) return;
+
+    const float top = (pageHeight - viewportHeight) / 2.0f;
+    switch (position) {
+    case ReadingPosition::Top: m_ctx.offsetY = top; break;
+    case ReadingPosition::Bottom: m_ctx.offsetY = -top; break;
+    case ReadingPosition::Keep:
+        m_ctx.offsetY = std::clamp(m_ctx.offsetY * zoom / m_ctx.zoomFactor, -std::abs(top), std::abs(top));
+        break;
+    }
+    m_ctx.zoomFactor = zoom;
+    m_ctx.offsetX = 0.0f;
+    m_ctx.readingFit = true;
+    InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+}
+
+bool ViewerApp::StepReadingPage(int direction) {
+    float zoom, viewportHeight, pageHeight;
+    if (!GetReadingPageSize(zoom, viewportHeight, pageHeight) || pageHeight <= viewportHeight) return false;
+
+    const float top = (pageHeight - viewportHeight) / 2.0f;
+    const float edge = direction > 0 ? -top : top;
+    if (std::abs(m_ctx.offsetY - edge) < 0.5f) return false;
+
+    const float step = viewportHeight * (m_ctx.readingStepPercent / 100.0f);
+    m_ctx.offsetY = std::clamp(m_ctx.offsetY - direction * step, -top, top);
+    m_ctx.offsetX = 0.0f;
+    InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+    return true;
+}
+
 void ViewerApp::ZoomImage(float factor, POINT pt) {
     UINT imgWidth, imgHeight;
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
@@ -538,6 +612,7 @@ void ViewerApp::ZoomImage(float factor, POINT pt) {
 
     float newZoomFactor = m_ctx.zoomFactor * factor;
     newZoomFactor = std::max(0.01f, std::min(100.0f, newZoomFactor));
+    if (newZoomFactor != m_ctx.zoomFactor) m_ctx.readingFit = false;
 
     float mouseXAfterZoom = mouseXBeforeZoom * (newZoomFactor / m_ctx.zoomFactor);
     float mouseYAfterZoom = mouseYBeforeZoom * (newZoomFactor / m_ctx.zoomFactor);
@@ -554,6 +629,7 @@ void ViewerApp::RotateImage(bool clockwise) {
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
     m_ctx.rotationAngle += clockwise ? 90 : -90;
     m_ctx.rotationAngle = (m_ctx.rotationAngle % 360 + 360) % 360;
+    if (m_ctx.readingFit) FitReadingPage(ReadingPosition::Top);
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
