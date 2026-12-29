@@ -350,6 +350,10 @@ No telemetry. No dependencies. No bloat.
 
 Just a **powerful, minimal image viewer for Windows**.
 
+## Guidelines for AI-assisted changes
+
+Performance is the first priority. Keep startup, image loading, navigation, and zoom responsive, and keep memory use low. Among implementations that meet the same performance needs, choose the simplest readable code that keeps the release executable small. Reuse existing code and native Windows APIs, and keep changes focused on the requested task.
+
 Disclaimer: This readme was redone by CoPilot to add flashy icons and dumb advertisement/SEO language. 
 
 

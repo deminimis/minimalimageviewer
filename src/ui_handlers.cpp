@@ -110,6 +110,13 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_SAVE:          SaveImage(); break;
     case IDM_SAVE_AS:       SaveImageAs(); break;
     case IDM_SET_WALLPAPER: SetWallpaper(); break;
+    case IDM_OPEN_WITH: {
+        if (m_ctx.currentImageIndex == -1) break;
+        const std::wstring filePath = m_ctx.loadingFilePath;
+        const OPENASINFO openWith = { filePath.c_str(), nullptr, OAIF_EXEC };
+        SHOpenWithDialog(m_ctx.hWnd, &openWith);
+        break;
+    }
     case IDM_OPEN_LOCATION: OpenFileLocationAction(); break;
     case IDM_PROPERTIES:    ShowImageProperties(); break;
     case IDM_SLIDESHOW:
@@ -296,6 +303,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     AppendMenuW(hMenu, MF_STRING, IDM_SET_WALLPAPER, Tr(StrId::SetWallpaper));
 
     UINT locationFlags = (m_ctx.currentImageIndex != -1) ? MF_STRING : MF_STRING | MF_GRAYED;
+    AppendMenuW(hMenu, locationFlags, IDM_OPEN_WITH, Tr(StrId::OpenWith));
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_LOCATION, Tr(StrId::OpenFileLocation));
     AppendMenuW(hMenu, locationFlags, IDM_PROPERTIES, Tr(StrId::Properties));
 
@@ -483,21 +491,20 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     }
     case WM_MOUSEWHEEL: {
-        // If holding right-click, cycle images instead of zooming
-        if (GET_KEYSTATE_WPARAM(wParam) & MK_RBUTTON) {
-            m_ctx.rightClickScrolled = true;
-            if (GET_WHEEL_DELTA_WPARAM(wParam) > 0) {
-                HandleCommand(IDM_PREV_IMG); // Scroll Up = Previous
-            }
-            else {
-                HandleCommand(IDM_NEXT_IMG); // Scroll Down = Next 
-            }
+        const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+        if (delta == 0) break;
+
+        const WORD keys = GET_KEYSTATE_WPARAM(wParam);
+        const bool rightButtonDown = (keys & MK_RBUTTON) != 0;
+        const bool plainWheel = keys == 0 && GetKeyState(VK_MENU) >= 0;
+        if (rightButtonDown || (m_ctx.wheelNavigatesImages && plainWheel)) {
+            if (rightButtonDown) m_ctx.rightClickScrolled = true;
+            HandleCommand(delta > 0 ? IDM_PREV_IMG : IDM_NEXT_IMG);
         }
         else {
-            // Normal zoom behavior
             POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             ScreenToClient(hWnd, &pt);
-            ZoomImage(GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? 1.1f : 0.9f, pt);
+            ZoomImage(delta > 0 ? 1.1f : 0.9f, pt);
         }
         break;
     }

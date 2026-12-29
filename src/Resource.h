@@ -52,6 +52,7 @@
 #define IDM_CONTEXT_MENU            1075
 #define IDM_SLIDESHOW               1076
 #define IDM_SET_WALLPAPER           1077
+#define IDM_OPEN_WITH               1078
 
 #define IDD_RESIZE_DIALOG           201
 #define IDC_EDIT_WIDTH              2001
@@ -82,5 +83,6 @@
 #define IDC_COMBO_LANGUAGE          2035
 #define IDC_RADIO_BG_TRANSPARENT_DARK 2036
 #define IDC_CHECK_WRAP_AROUND        2037
+#define IDC_CHECK_WHEEL_NAVIGATION  2038
 
 #define IDC_STATIC                  -1

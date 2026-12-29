@@ -311,6 +311,7 @@ struct AppContext {
     bool askToDelete = true;
     bool preserveZoomOnResize = false;
     bool wrapAroundNavigation = true;
+    bool wheelNavigatesImages = false;
     FILETIME lastWriteTime = { 0 };
     bool preserveView = false;
     float renderScale = 1.0f;
