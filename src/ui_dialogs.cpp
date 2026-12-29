@@ -18,6 +18,121 @@ static constexpr int backgroundRadioIds[] = {
     IDC_RADIO_BG_TRANSPARENT, IDC_RADIO_BG_TRANSPARENT_DARK
 };
 
+static constexpr UINT WM_FIT_PREFERENCES = WM_APP;
+
+static bool HasPreferenceScrollBar(HWND dialog, int bar) {
+    return (GetWindowLongPtr(dialog, GWL_STYLE) & (bar == SB_HORZ ? WS_HSCROLL : WS_VSCROLL)) != 0;
+}
+
+static void SetPreferenceScrollPosition(HWND dialog, int bar, int previous, int position) {
+    SCROLLINFO info{ sizeof(info), SIF_POS };
+    info.nPos = position;
+    const int offset = previous - SetScrollInfo(dialog, bar, &info, TRUE);
+    if (offset) {
+        // A null scroll rectangle moves all child controls, including clipped ones.
+        ScrollWindow(dialog, bar == SB_HORZ ? offset : 0, bar == SB_VERT ? offset : 0, nullptr, nullptr);
+    }
+}
+
+static void ScrollPreferences(HWND hDlg, int bar, UINT action) {
+    SCROLLINFO info{ sizeof(info), SIF_ALL };
+    if (!HasPreferenceScrollBar(hDlg, bar) || !GetScrollInfo(hDlg, bar, &info)) return;
+
+    const int line = MulDiv(16, GetDpiForWindow(hDlg), 96);
+    int position = info.nPos;
+    switch (action) {
+    case SB_LINEUP: position -= line; break;
+    case SB_LINEDOWN: position += line; break;
+    case SB_PAGEUP: position -= static_cast<int>(info.nPage); break;
+    case SB_PAGEDOWN: position += static_cast<int>(info.nPage); break;
+    case SB_TOP: position = info.nMin; break;
+    case SB_BOTTOM: position = info.nMax; break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: position = info.nTrackPos; break;
+    default: return;
+    }
+    SetPreferenceScrollPosition(hDlg, bar, info.nPos, position);
+}
+
+static LRESULT CALLBACK RevealPreferenceOnFocus(HWND control, UINT message, WPARAM wParam,
+    LPARAM lParam, UINT_PTR subclassId, DWORD_PTR) {
+    if (message == WM_SETFOCUS) {
+        HWND dialog = GetParent(control);
+        RECT bounds{}, client{};
+        GetWindowRect(control, &bounds);
+        MapWindowPoints(HWND_DESKTOP, dialog, reinterpret_cast<POINT*>(&bounds), 2);
+        GetClientRect(dialog, &client);
+        for (int bar : { SB_HORZ, SB_VERT }) {
+            const int start = bar == SB_HORZ ? bounds.left : bounds.top;
+            const int end = bar == SB_HORZ ? bounds.right : bounds.bottom;
+            const int page = bar == SB_HORZ ? client.right : client.bottom;
+            const int shift = (start < 0 || end - start > page) ? start : std::max(0, end - page);
+            if (shift && HasPreferenceScrollBar(dialog, bar)) {
+                const int previous = GetScrollPos(dialog, bar);
+                SetPreferenceScrollPosition(dialog, bar, previous, previous + shift);
+            }
+        }
+    }
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(control, RevealPreferenceOnFocus, subclassId);
+    return DefSubclassProc(control, message, wParam, lParam);
+}
+
+static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
+    MONITORINFO monitor{ sizeof(monitor) };
+    if (!GetMonitorInfo(MonitorFromWindow(monitorWindow, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+
+    const RECT& work = monitor.rcWork;
+    const int workWidth = work.right - work.left;
+    const int workHeight = work.bottom - work.top;
+    const UINT dpi = GetDpiForWindow(dialog);
+    const auto style = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_STYLE));
+    const auto exStyle = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_EXSTYLE));
+
+    // Match the client dimensions of IDD_PREFERENCES_DIALOG in Resource.rc.
+    RECT content{ 0, 0, 250, 400 };
+    MapDialogRect(dialog, &content);
+    RECT frame = content;
+    AdjustWindowRectExForDpi(&frame, style & ~(WS_VSCROLL | WS_HSCROLL), FALSE, exStyle, dpi);
+    const int width = frame.right - frame.left;
+    const int height = frame.bottom - frame.top;
+    const int barWidth = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+    const int barHeight = GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
+    const bool horizontal = width + (height > workHeight ? barWidth : 0) > workWidth;
+    const bool vertical = height + (horizontal ? barHeight : 0) > workHeight;
+    const int fitWidth = std::min(width + (vertical ? barWidth : 0), workWidth);
+    const int fitHeight = std::min(height + (horizontal ? barHeight : 0), workHeight);
+
+    ScrollPreferences(dialog, SB_HORZ, SB_TOP);
+    ScrollPreferences(dialog, SB_VERT, SB_TOP);
+    ShowScrollBar(dialog, SB_HORZ, horizontal);
+    ShowScrollBar(dialog, SB_VERT, vertical);
+
+    RECT window{};
+    GetWindowRect(dialog, &window);
+    SetWindowPos(dialog, nullptr, std::clamp<int>(window.left, work.left, work.right - fitWidth),
+        std::clamp<int>(window.top, work.top, work.bottom - fitHeight),
+        fitWidth, fitHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+
+    RECT client{};
+    GetClientRect(dialog, &client);
+    SCROLLINFO info{ sizeof(info), SIF_RANGE | SIF_PAGE };
+    if (horizontal) {
+        info.nMax = content.right - 1;
+        info.nPage = client.right;
+        SetScrollInfo(dialog, SB_HORZ, &info, TRUE);
+    }
+    if (vertical) {
+        info.nMax = content.bottom - 1;
+        info.nPage = client.bottom;
+        SetScrollInfo(dialog, SB_VERT, &info, TRUE);
+    }
+    if (horizontal || vertical) {
+        for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            SetWindowSubclass(child, RevealPreferenceOnFocus, 0, 0);
+        }
+    }
+}
+
 static void ApplyPreferencesTranslations(HWND hDlg) {
     SetWindowTextW(hDlg, Tr(StrId::PreferencesTitle));
 
@@ -134,8 +249,43 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         int selIdx = (g_languageOverride >= 0 && g_languageOverride <= 14) ? (g_languageOverride + 1) : 0;
         SendMessageW(hCombo, CB_SETCURSEL, selIdx, 0);
 
+        FitPreferencesToMonitor(hDlg, GetWindow(hDlg, GW_OWNER));
         return (INT_PTR)TRUE;
     }
+    case WM_HSCROLL:
+    case WM_VSCROLL:
+        if (lParam) break;
+        ScrollPreferences(hDlg, message == WM_HSCROLL ? SB_HORZ : SB_VERT, LOWORD(wParam));
+        return TRUE;
+    case WM_MOUSEWHEEL: {
+        if (!HasPreferenceScrollBar(hDlg, SB_VERT)) break;
+        UINT lines = 3;
+        SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        if (lines == WHEEL_PAGESCROLL) {
+            ScrollPreferences(hDlg, SB_VERT, GET_WHEEL_DELTA_WPARAM(wParam) > 0 ? SB_PAGEUP : SB_PAGEDOWN);
+        } else {
+            const int previous = GetScrollPos(hDlg, SB_VERT);
+            const int distance = MulDiv(GET_WHEEL_DELTA_WPARAM(wParam),
+                lines * MulDiv(16, GetDpiForWindow(hDlg), 96), WHEEL_DELTA);
+            SetPreferenceScrollPosition(hDlg, SB_VERT, previous, previous - distance);
+        }
+        return TRUE;
+    }
+    case WM_DPICHANGED:
+        // Restore the template positions before Windows scales the controls.
+        ScrollPreferences(hDlg, SB_HORZ, SB_TOP);
+        ScrollPreferences(hDlg, SB_VERT, SB_TOP);
+        [[fallthrough]];
+    case WM_DISPLAYCHANGE:
+    case WM_EXITSIZEMOVE:
+        PostMessage(hDlg, WM_FIT_PREFERENCES, 0, 0);
+        break;
+    case WM_SETTINGCHANGE:
+        if (wParam == SPI_SETWORKAREA) PostMessage(hDlg, WM_FIT_PREFERENCES, 0, 0);
+        break;
+    case WM_FIT_PREFERENCES:
+        FitPreferencesToMonitor(hDlg, hDlg);
+        return TRUE;
     case WM_COMMAND:
         if (LOWORD(wParam) == IDC_COMBO_LANGUAGE &&
             HIWORD(wParam) == CBN_SELCHANGE) {
