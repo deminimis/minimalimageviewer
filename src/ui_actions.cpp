@@ -71,12 +71,14 @@ void ViewerApp::DeleteCurrentImage() {
                             m_ctx.imageFiles.erase(m_ctx.imageFiles.begin() + m_ctx.currentImageIndex);
 
                             if (m_ctx.imageFiles.empty()) {
+                                ClearCrop();
+                                m_ctx.isCropMode = false;
                                 m_ctx.currentImageIndex = -1;
                                 {
                                     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
                                     m_ctx.wicConverter = nullptr;
                                     m_ctx.wicConverterOriginal = nullptr;
-                                    m_ctx.undoStack.clear();
+                                    m_ctx.isDownscaled = false;
                                     m_ctx.d2dBitmap = nullptr;
                                     m_ctx.loadingFilePath = L"";
                                 }
@@ -168,6 +170,10 @@ void ViewerApp::HandlePaste() {
                 if (SUCCEEDED(hr)) {
                     if (ComPtr<IWICFormatConverter> converter = ConvertToFormat(m_ctx.wicFactory.Get(), wicBitmap.Get())) {
                         // reset state for new pasted image
+                        ClearCrop();
+                        m_ctx.isCropMode = false;
+                        m_ctx.isDownscaled = false;
+                        m_ctx.isSvg = false;
                         m_ctx.wicConverter = converter;
                         m_ctx.wicConverterOriginal = converter;
                         m_ctx.d2dBitmap = nullptr;
@@ -214,7 +220,7 @@ void ViewerApp::SetWallpaper() {
         return;
     }
 
-    ComPtr<IWICBitmapSource> source = GetSaveSource(GUID_ContainerFormatBmp);
+    ComPtr<IWICBitmapSource> source = GetSaveSource();
     if (!source) {
         MessageBoxW(m_ctx.hWnd, L"Could not get image source.", L"Set Wallpaper", MB_ICONERROR);
         return;

@@ -209,7 +209,6 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
 
     m_ctx.wicConverter = nullptr;
     m_ctx.wicConverterOriginal = nullptr;
-    m_ctx.undoStack.clear();
     m_ctx.d2dBitmap = nullptr;
     m_ctx.animationFrameMetadata.clear();
     m_ctx.animationFrameDelays.clear();

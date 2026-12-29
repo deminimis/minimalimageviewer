@@ -75,35 +75,19 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_FULLSCREEN:    ToggleFullScreen(); break;
     case IDM_DELETE_IMG:    DeleteCurrentImage(); break;
     case IDM_EXIT:
-        if (m_ctx.isCropMode || m_ctx.isSelectingCropRect || m_ctx.isCropPending) {
-            bool wasCropActive = m_ctx.isCropActive;
-            m_ctx.isCropMode = false;
-            m_ctx.isSelectingCropRect = false; m_ctx.isCropPending = false;
-            if (wasCropActive) {
-                m_ctx.isCropActive = false;
-                ApplyEffectsToView(); FitImageToWindow();
-            }
-            else {
-                InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-            }
-            SetCursor(LoadCursor(nullptr, IDC_ARROW));
-            if (GetCapture() == m_ctx.hWnd) ReleaseCapture();
-            InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-        }
-        else {
-            SendMessage(m_ctx.hWnd, WM_CLOSE, 0, 0);
-        }
+        if (m_ctx.isCropMode) HandleCommand(IDM_CROP);
+        else SendMessage(m_ctx.hWnd, WM_CLOSE, 0, 0);
         break;
     case IDM_ROTATE_CW:     RotateImage(true); break;
     case IDM_ROTATE_CCW:    RotateImage(false); break;
     case IDM_FLIP:          FlipImage(); break;
     case IDM_CROP: {
-        bool wasCropActive = m_ctx.isCropActive;
+        UINT width, height;
+        if (!m_ctx.isCropMode && !GetCropImageSize(width, height)) break;
+        ClearCrop();
         m_ctx.isCropMode = !m_ctx.isCropMode;
-        m_ctx.isCropActive = false; m_ctx.isCropPending = false; m_ctx.isSelectingCropRect = false;
-        if (wasCropActive) { ApplyEffectsToView(); FitImageToWindow(); }
-        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
         SetCursor(LoadCursor(nullptr, m_ctx.isCropMode ? IDC_CROSS : IDC_ARROW));
+        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
         break;
     }
     case IDM_RESIZE:        ResizeImageAction(); break;
@@ -140,24 +124,13 @@ void ViewerApp::HandleCommand(WORD cmd) {
         break;
     }
 
-    // Hardcoded fallbacks 
     case IDM_UNDO:
-        if (!m_ctx.undoStack.empty()) {
-            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-            m_ctx.wicConverterOriginal = m_ctx.undoStack.back();
-            m_ctx.undoStack.pop_back(); m_ctx.isCropActive = false; m_ctx.cropRectLocal = { 0 };
-            m_ctx.isOsdCacheValid = false;
-            ApplyEffectsToView(); FitImageToWindow(); InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+        if (m_ctx.isCropMode) {
+            ClearCrop();
+            InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
         }
         break;
     case IDM_CENTER_IMAGE:  CenterImage(true); break;
-    case IDM_COMMIT_CROP:
-        if (m_ctx.isCropPending) {
-            m_ctx.isCropActive = true;
-            m_ctx.isCropPending = false; m_ctx.isCropMode = false;
-            CommitCrop(); ApplyEffectsToView(); FitImageToWindow(); InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-        }
-        break;
     case IDM_TOGGLE_OSD:
         m_ctx.isOsdVisible = !m_ctx.isOsdVisible;
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
@@ -497,7 +470,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         const WORD keys = GET_KEYSTATE_WPARAM(wParam);
         const bool rightButtonDown = (keys & MK_RBUTTON) != 0;
         const bool plainWheel = keys == 0 && GetKeyState(VK_MENU) >= 0;
-        if (rightButtonDown || (m_ctx.wheelNavigatesImages && plainWheel)) {
+        if (rightButtonDown || (m_ctx.wheelNavigatesImages && plainWheel && !m_ctx.isCropMode)) {
             if (rightButtonDown) m_ctx.rightClickScrolled = true;
             HandleCommand(delta > 0 ? IDM_PREV_IMG : IDM_NEXT_IMG);
         }
@@ -518,9 +491,6 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         break;
     }
-    case WM_LBUTTONDBLCLK:
-        FitImageToWindow();
-        break;
     case WM_RBUTTONDOWN: {
         m_ctx.rightClickScrolled = false; // Reset flag on fresh right-click
         break;
@@ -532,24 +502,8 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             break;
         }
 
-        if (m_ctx.isCropMode || m_ctx.isSelectingCropRect || m_ctx.isCropPending) {
-            bool wasCropActive = m_ctx.isCropActive;
-            m_ctx.isCropMode = false;
-            m_ctx.isSelectingCropRect = false;
-            m_ctx.isCropPending = false;
-            if (wasCropActive) {
-                m_ctx.isCropActive = false;
-                ApplyEffectsToView();
-                FitImageToWindow();
-            }
-            else {
-                InvalidateRect(hWnd, nullptr, FALSE);
-            }
-            SetCursor(LoadCursor(nullptr, IDC_ARROW));
-            if (GetCapture() == hWnd) {
-                ReleaseCapture();
-            }
-            InvalidateRect(hWnd, nullptr, FALSE);
+        if (m_ctx.isCropMode) {
+            HandleCommand(IDM_CROP);
             break;
         }
         POINT pt = { LOWORD(lParam), HIWORD(lParam) };
@@ -560,17 +514,23 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_DROPFILES:
         HandleDropFiles(reinterpret_cast<HDROP>(wParam));
         break;
+    case WM_LBUTTONDBLCLK:
+        if (!m_ctx.isCropMode) {
+            FitImageToWindow();
+            break;
+        }
+        [[fallthrough]];
     case WM_LBUTTONDOWN: {
-        POINT pt = { LOWORD(lParam), HIWORD(lParam) };
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         if (m_ctx.isCropMode) {
-            m_ctx.isCropPending = false;
-            m_ctx.isSelectingCropRect = true;
-            m_ctx.cropStartPoint = pt;
-            m_ctx.cropRectWindow = D2D1::RectF(
-                static_cast<float>(pt.x), static_cast<float>(pt.y),
-                static_cast<float>(pt.x), static_cast<float>(pt.y)
-            );
-            SetCapture(hWnd);
+            if (wParam & MK_SHIFT) {
+                m_ctx.isDraggingImage = true;
+                dragStart = pt;
+                SetCapture(hWnd);
+            }
+            else {
+                StartCropDrag(pt);
+            }
         }
         else {
             RECT rc; GetClientRect(hWnd, &rc);
@@ -597,32 +557,9 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     }
     case WM_LBUTTONUP:
         if (m_ctx.isSelectingCropRect) {
+            UpdateCropDrag({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
             m_ctx.isSelectingCropRect = false;
-            m_ctx.isCropMode = false;
-            SetCursor(LoadCursor(nullptr, IDC_ARROW));
             ReleaseCapture();
-
-            float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-            ConvertWindowToImagePoint(m_ctx.cropStartPoint, x1, y1);
-            POINT endPoint = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-            ConvertWindowToImagePoint(endPoint, x2, y2);
-
-            m_ctx.cropRectLocal = D2D1::RectF(std::min(x1, x2), std::min(y1, y2), std::max(x1, x2), std::max(y1, y2));
-
-            UINT imgWidth = 0, imgHeight = 0;
-            GetCurrentImageSize(&imgWidth, &imgHeight);
-
-            m_ctx.cropRectLocal.left = std::max(0.0f, m_ctx.cropRectLocal.left);
-            m_ctx.cropRectLocal.top = std::max(0.0f, m_ctx.cropRectLocal.top);
-            m_ctx.cropRectLocal.right = std::min(static_cast<float>(imgWidth), m_ctx.cropRectLocal.right);
-            m_ctx.cropRectLocal.bottom = std::min(static_cast<float>(imgHeight), m_ctx.cropRectLocal.bottom);
-
-            if (m_ctx.cropRectLocal.left < m_ctx.cropRectLocal.right && m_ctx.cropRectLocal.top < m_ctx.cropRectLocal.bottom) {
-                m_ctx.isCropPending = true;
-            }
-            else {
-                m_ctx.isCropPending = false;
-            }
             InvalidateRect(hWnd, nullptr, FALSE);
         }
         else if (m_ctx.isDraggingImage) {
@@ -633,8 +570,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_MOUSEMOVE: {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         if (m_ctx.isSelectingCropRect) {
-            m_ctx.cropRectWindow.right = static_cast<float>(pt.x);
-            m_ctx.cropRectWindow.bottom = static_cast<float>(pt.y);
+            UpdateCropDrag(pt);
             InvalidateRect(hWnd, nullptr, FALSE);
         }
         else if (m_ctx.isDraggingImage) {
@@ -645,14 +581,21 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         break;
     }
+    case WM_CAPTURECHANGED:
+        if (m_ctx.isSelectingCropRect || m_ctx.isDraggingImage) {
+            m_ctx.isSelectingCropRect = false;
+            m_ctx.isDraggingImage = false;
+            InvalidateRect(hWnd, nullptr, FALSE);
+        }
+        break;
     case WM_SETCURSOR: {
         if (LOWORD(lParam) == HTCLIENT) {
-            if (m_ctx.isCropMode || m_ctx.isSelectingCropRect || m_ctx.isCropPending) {
-                SetCursor(LoadCursor(nullptr, IDC_CROSS));
+            if (m_ctx.isDraggingImage || (m_ctx.isCropMode && !m_ctx.isSelectingCropRect && GetKeyState(VK_SHIFT) < 0)) {
+                SetCursor(LoadCursor(nullptr, IDC_HAND));
                 return TRUE;
             }
-            if (m_ctx.isDraggingImage) {
-                SetCursor(LoadCursor(nullptr, IDC_HAND));
+            if (m_ctx.isCropMode) {
+                SetCursor(LoadCursor(nullptr, IDC_CROSS));
                 return TRUE;
             }
 

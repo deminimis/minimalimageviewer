@@ -167,6 +167,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
     CleanupPreloadingThreads();
     m_ctx.cancelPreloading = false;
     int mySeqId = ++m_ctx.loadSequenceId;
+    ClearCrop();
+    m_ctx.isCropMode = false;
     m_ctx.isLoading = true;
     m_ctx.isOsdCacheValid = false;
     m_ctx.loadStartTime = GetTickCount64();
@@ -177,7 +179,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
 
         // Keep current image resources alive for flicker-free loading    
-        m_ctx.undoStack.clear();
+        m_ctx.stagedDownscaled = false;
+        m_ctx.stagedDownscaleRatio = 1.0f;
         m_ctx.stagedFrames.clear();
         m_ctx.stagedDelays.clear();
         m_ctx.stagedWidth = 0;
@@ -353,8 +356,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                         m_ctx.stagedHeight = desc.height;
                         m_ctx.originalContainerFormat = GUID_NULL;
                         m_ctx.stagedOrientation = 1;
-                        m_ctx.isDownscaled = downscaled;
-                        m_ctx.downscaleRatio = ratio;
+                        m_ctx.stagedDownscaled = downscaled;
+                        m_ctx.stagedDownscaleRatio = ratio;
 
                         free(pixels); // Clean up QOI memory
                         PostMessage(m_ctx.hWnd, WM_APP_IMAGE_READY, 1, (LPARAM)mySeqId);
@@ -528,8 +531,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                 m_ctx.stagedHeight = static_cast<UINT>(hdrH);
                 m_ctx.originalContainerFormat = GUID_NULL;
                 m_ctx.stagedOrientation = 1;
-                m_ctx.isDownscaled = downscaled;
-                m_ctx.downscaleRatio = ratio;
+                m_ctx.stagedDownscaled = downscaled;
+                m_ctx.stagedDownscaleRatio = ratio;
 
                 PostMessage(m_ctx.hWnd, WM_APP_IMAGE_READY, 1, (LPARAM)mySeqId);
                 return;
@@ -586,8 +589,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                     m_ctx.stagedHeight = (UINT)h;
                     m_ctx.originalContainerFormat = GUID_NULL;
                     m_ctx.stagedOrientation = 1;
-                    m_ctx.isDownscaled = downscaled;
-                    m_ctx.downscaleRatio = ratio;
+                    m_ctx.stagedDownscaled = downscaled;
+                    m_ctx.stagedDownscaleRatio = ratio;
 
                     stbi_image_free(pixels);
                     PostMessage(m_ctx.hWnd, WM_APP_IMAGE_READY, 1, (LPARAM)mySeqId);
@@ -749,8 +752,8 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                     m_ctx.stagedHeight = frameHeight;
                     m_ctx.originalContainerFormat = containerFormat;
                     m_ctx.stagedOrientation = exifOrientation;
-                    m_ctx.isDownscaled = downscaled;
-                    m_ctx.downscaleRatio = ratio;
+                    m_ctx.stagedDownscaled = downscaled;
+                    m_ctx.stagedDownscaleRatio = ratio;
 
                     PostMessage(m_ctx.hWnd, WM_APP_IMAGE_READY, 1, (LPARAM)mySeqId);
                     return;
@@ -914,6 +917,9 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
         m_ctx.isAnimationPaused = false;
         m_ctx.rotationAngle = 0;
         m_ctx.isFlippedHorizontal = false;
+        m_ctx.isDownscaled = m_ctx.stagedDownscaled;
+        m_ctx.downscaleRatio = m_ctx.stagedDownscaleRatio;
+        m_ctx.wicStream = nullptr;
 
         if (m_ctx.stagedStaticConverter) {
             m_ctx.wicConverter = m_ctx.stagedStaticConverter;
@@ -1094,7 +1100,7 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
         m_ctx.wicConverter = nullptr;
         m_ctx.wicConverterOriginal = nullptr;
-        m_ctx.undoStack.clear();
+        m_ctx.isDownscaled = false;
         SetWindowTextW(m_ctx.hWnd, L"Load Failed - Minimal Image Viewer v2.0.7");
     }
 
@@ -1120,7 +1126,7 @@ void ViewerApp::FinalizeImageLoad(bool success, int foundIndex) {
         m_ctx.d2dBitmap = nullptr;
         m_ctx.wicConverter = nullptr;
         m_ctx.wicConverterOriginal = nullptr;
-        m_ctx.undoStack.clear();
+        m_ctx.isDownscaled = false;
         m_ctx.stagedFrameMetadata.clear();
     }
 

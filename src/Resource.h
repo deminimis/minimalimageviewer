@@ -41,7 +41,6 @@
 #define IDM_REFRESH                 1051 
 #define IDM_UNDO                    1060
 #define IDM_CENTER_IMAGE            1061
-#define IDM_COMMIT_CROP             1062
 #define IDM_TOGGLE_OSD              1063
 #define IDM_PLAY_PAUSE              1064
 #define IDM_RESUME_ANIM             1065

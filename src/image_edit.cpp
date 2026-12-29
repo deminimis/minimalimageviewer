@@ -1,6 +1,8 @@
 #include "viewer.h"
 #include <objidl.h>
+#include <filesystem>
 #include <format>
+#include <string_view>
 
 
 
@@ -9,6 +11,17 @@ HRESULT ViewerApp::EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> props;
+
+    if (containerFormat == GUID_ContainerFormatJpeg) {
+        WICPixelFormatGUID pixelFormat{};
+        RETURN_IF_FAILED(source->GetPixelFormat(&pixelFormat));
+        if (pixelFormat != GUID_WICPixelFormat24bppBGR) {
+            if (auto converter = ConvertToFormat(m_ctx.wicFactory.Get(), source.Get(),
+                GUID_WICPixelFormat24bppBGR, WICBitmapPaletteTypeCustom)) {
+                source = converter;
+            }
+        }
+    }
 
     RETURN_IF_FAILED(m_ctx.wicFactory->CreateStream(&stream));
     RETURN_IF_FAILED(stream->InitializeFromFilename(filePath.c_str(), GENERIC_WRITE));
@@ -19,52 +32,6 @@ HRESULT ViewerApp::EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std
     RETURN_IF_FAILED(frame->WriteSource(source.Get(), nullptr));
     RETURN_IF_FAILED(frame->Commit());
     return encoder->Commit();
-}
-
-void ViewerApp::CommitCrop() {
-   std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-    if (!m_ctx.isCropActive || !m_ctx.wicConverterOriginal) {
-        m_ctx.isCropActive = false;
-        return;
-    }
-
-    ComPtr<IWICBitmapSource> source = m_ctx.wicConverterOriginal;
-
-    ComPtr<IWICBitmapClipper> clipper;
-    if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapClipper(&clipper))) {
-        WICRect rc;
-        rc.X = static_cast<INT>(floor(m_ctx.cropRectLocal.left));
-        rc.Y = static_cast<INT>(floor(m_ctx.cropRectLocal.top));
-        rc.Width = static_cast<INT>(ceil(m_ctx.cropRectLocal.right)) - rc.X;
-        rc.Height = static_cast<INT>(ceil(m_ctx.cropRectLocal.bottom)) - rc.Y;
-        if (rc.Width > 0 && rc.Height > 0) {
-            if (SUCCEEDED(clipper->Initialize(source.Get(), &rc))) {
-                if (ComPtr<IWICFormatConverter> converter = ConvertToFormat(m_ctx.wicFactory.Get(), clipper.Get())) {
-
-                    // Limit the undo stack to 10 states to prevent OOM exceptions
-                    constexpr size_t MAX_UNDO_STEPS = 10;
-                    if (m_ctx.undoStack.size() >= MAX_UNDO_STEPS) {
-                        m_ctx.undoStack.erase(m_ctx.undoStack.begin());
-                    }
-
-                    m_ctx.undoStack.push_back(m_ctx.wicConverterOriginal);
-                    m_ctx.wicConverterOriginal = converter;
-                    m_ctx.isDownscaled = false; // Edits destroy high-res alignment
-
-                        if (m_ctx.isAnimated) {
-                            m_ctx.isAnimated = false;
-                            m_ctx.animationFrameMetadata.clear();
-                            m_ctx.animationFrameDelays.clear();
-                            KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
-                        }
-                    }
-                
-            }
-        }
-    }
-    m_ctx.isCropActive = false;
-    m_ctx.cropRectLocal = { 0 };
-    m_ctx.isOsdCacheValid = false;
 }
 
 void ViewerApp::ApplyEffectsToView() {
@@ -78,30 +45,11 @@ void ViewerApp::ApplyEffectsToView() {
         source = m_ctx.wicConverterOriginal;
     }
 
-    // apply crop if active first.
-    if (m_ctx.isCropActive) {
-        ComPtr<IWICBitmapClipper> clipper;
-        if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapClipper(&clipper))) {
-            WICRect rc;
-            rc.X = static_cast<INT>(floor(m_ctx.cropRectLocal.left));
-            rc.Y = static_cast<INT>(floor(m_ctx.cropRectLocal.top));
-            rc.Width = static_cast<INT>(ceil(m_ctx.cropRectLocal.right)) - rc.X;
-            rc.Height = static_cast<INT>(ceil(m_ctx.cropRectLocal.bottom)) - rc.Y;
-
-            if (rc.Width > 0 && rc.Height > 0) {
-                if (SUCCEEDED(clipper->Initialize(source.Get(), &rc))) {
-                    source = clipper;
-                }
-            }
-        }
-    }
-    m_ctx.renderScale = 1.0f;
     if (m_ctx.renderTarget) {
         UINT maxDim = m_ctx.renderTarget->GetMaximumBitmapSize();
         UINT w = 0, h = 0;
         if (SUCCEEDED(source->GetSize(&w, &h)) && (w > maxDim || h > maxDim)) {
             float ratio = std::min(static_cast<float>(maxDim) / w, static_cast<float>(maxDim) / h);
-            m_ctx.renderScale = ratio;
             UINT newW = static_cast<UINT>(w * ratio);
             UINT newH = static_cast<UINT>(h * ratio);
 
@@ -121,22 +69,7 @@ void ViewerApp::ApplyEffectsToView() {
     }
 }
 
-ComPtr<IWICBitmapSource> ViewerApp::ApplyCropAndTransform(ComPtr<IWICBitmapSource> source) {
-    if (m_ctx.isCropActive) {
-        ComPtr<IWICBitmapClipper> clipper;
-        if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapClipper(&clipper))) {
-            WICRect rc = {
-                static_cast<INT>(floor(m_ctx.cropRectLocal.left)),
-                static_cast<INT>(floor(m_ctx.cropRectLocal.top)),
-                static_cast<INT>(ceil(m_ctx.cropRectLocal.right)) - static_cast<INT>(floor(m_ctx.cropRectLocal.left)),
-                static_cast<INT>(ceil(m_ctx.cropRectLocal.bottom)) - static_cast<INT>(floor(m_ctx.cropRectLocal.top))
-            };
-            if (rc.Width > 0 && rc.Height > 0 && SUCCEEDED(clipper->Initialize(source.Get(), &rc))) {
-                source = clipper;
-            }
-        }
-    }
-
+ComPtr<IWICBitmapSource> ViewerApp::ApplyTransform(ComPtr<IWICBitmapSource> source) {
     if (m_ctx.rotationAngle != 0 || m_ctx.isFlippedHorizontal) {
         ComPtr<IWICBitmapFlipRotator> rotator;
         if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapFlipRotator(&rotator))) {
@@ -147,7 +80,9 @@ ComPtr<IWICBitmapSource> ViewerApp::ApplyCropAndTransform(ComPtr<IWICBitmapSourc
             case 270: options = WICBitmapTransformRotate270; break;
             }
             if (m_ctx.isFlippedHorizontal) {
-                options = static_cast<WICBitmapTransformOptions>(options | WICBitmapTransformFlipHorizontal);
+                // WIC flips the source axes. At a quarter turn, its vertical axis is the viewer's horizontal axis.
+                auto flip = m_ctx.rotationAngle % 180 == 0 ? WICBitmapTransformFlipHorizontal : WICBitmapTransformFlipVertical;
+                options = static_cast<WICBitmapTransformOptions>(options | flip);
             }
             if (SUCCEEDED(rotator->Initialize(source.Get(), options))) {
                 source = rotator;
@@ -157,75 +92,175 @@ ComPtr<IWICBitmapSource> ViewerApp::ApplyCropAndTransform(ComPtr<IWICBitmapSourc
     return source;
 }
 
-ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource(const GUID& targetFormat) {
+ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource(const WICRect* crop) {
     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-    ComPtr<IWICBitmapSource> source;
+    ComPtr<IWICBitmapSource> source = m_ctx.isAnimated ? m_ctx.currentAnimatedConverter : m_ctx.wicConverterOriginal;
+    if (!source) return nullptr;
 
-    if (m_ctx.isAnimated && m_ctx.currentAnimationFrame < m_ctx.animationFrameDelays.size()) {
-        source = m_ctx.currentAnimatedConverter;
+    if (crop) {
+        WICRect region = *crop;
+        if (m_ctx.isDownscaled && m_ctx.wicStream) {
+            // Decode from the original bytes with a separate seek position from Deep Zoom.
+            ComPtr<IWICStream> stream;
+            ComPtr<IWICBitmapDecoder> decoder;
+            ComPtr<IWICBitmapFrameDecode> frame;
+            if (FAILED(m_ctx.wicFactory->CreateStream(&stream)) ||
+                FAILED(stream->InitializeFromMemory(m_ctx.rawFileData.data(), static_cast<DWORD>(m_ctx.rawFileData.size()))) ||
+                FAILED(m_ctx.wicFactory->CreateDecoderFromStream(stream.Get(), nullptr,
+                WICDecodeMetadataCacheOnDemand, &decoder)) || FAILED(decoder->GetFrame(0, &frame))) {
+                return nullptr;
+            }
+            source = frame;
+        }
+        else if (m_ctx.isDownscaled) {
+            // Built-in decoders without a WIC stream can export from their existing preview.
+            UINT width, height;
+            if (FAILED(source->GetSize(&width, &height))) return nullptr;
+            double scaleX = static_cast<double>(width) / m_ctx.originalWidth;
+            double scaleY = static_cast<double>(height) / m_ctx.originalHeight;
+            region.X = static_cast<INT>(std::floor(crop->X * scaleX));
+            region.Y = static_cast<INT>(std::floor(crop->Y * scaleY));
+            region.Width = std::min(static_cast<INT>(width),
+                static_cast<INT>(std::ceil((crop->X + crop->Width) * scaleX))) - region.X;
+            region.Height = std::min(static_cast<INT>(height),
+                static_cast<INT>(std::ceil((crop->Y + crop->Height) * scaleY))) - region.Y;
+        }
+        ComPtr<IWICBitmapClipper> clipper;
+        if (FAILED(m_ctx.wicFactory->CreateBitmapClipper(&clipper)) || FAILED(clipper->Initialize(source.Get(), &region))) {
+            return nullptr;
+        }
+        source = clipper;
     }
-    else if (m_ctx.wicConverterOriginal) {
-        source = m_ctx.wicConverterOriginal;
-    }
-    else {
-        return nullptr;
-    }
+    return ApplyTransform(source);
+}
 
-    source = ApplyCropAndTransform(source);
+static constexpr wchar_t DefaultCropNamePattern[] = L"{filename}_{area}.{ext}";
 
-    WICPixelFormatGUID sourcePixelFormat{};
-    if (FAILED(source->GetPixelFormat(&sourcePixelFormat))) return nullptr;
-
-    if (targetFormat == GUID_ContainerFormatJpeg && sourcePixelFormat != GUID_WICPixelFormat24bppBGR) {
-        if (ComPtr<IWICFormatConverter> converter = ConvertToFormat(m_ctx.wicFactory.Get(), source.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapPaletteTypeCustom)) {
-            source = converter;
+static std::wstring FormatCropName(std::wstring_view pattern, std::wstring_view filename,
+    std::wstring_view area, std::wstring_view ext) {
+    std::wstring result;
+    while (!pattern.empty()) {
+        if (pattern.starts_with(L"{filename}")) {
+            result += filename;
+            pattern.remove_prefix(10);
+        }
+        else if (pattern.starts_with(L"{area}")) {
+            result += area;
+            pattern.remove_prefix(6);
+        }
+        else if (pattern.starts_with(L"{ext}")) {
+            result += ext;
+            pattern.remove_prefix(5);
+        }
+        else {
+            result += pattern.front();
+            pattern.remove_prefix(1);
         }
     }
-    return source;
+    return result;
 }
 
 void ViewerApp::SaveImageAs() {
     UINT imgWidth, imgHeight;
-    if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
+    if (m_ctx.isLoading || m_ctx.isSelectingCropRect || !GetCurrentImageSize(&imgWidth, &imgHeight)) return;
 
+    const bool exportCrop = HasCrop();
+    // Keep the selected pixels and the encoded file buffer alive across the modal dialog.
+    std::shared_ptr<BYTE[]> fileMemory;
+    ComPtr<IWICBitmapSource> source;
+    std::wstring originalPath;
+    wchar_t folder[MAX_PATH] = {};
     wchar_t szFile[MAX_PATH] = L"Untitled.png";
     OPENFILENAMEW ofn = { sizeof(ofn) };
     ofn.hwndOwner = m_ctx.hWnd;
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrFilter = L"PNG File (*.png)\0*.png\0JPEG File (*.jpg)\0*.jpg\0BMP File (*.bmp)\0*.bmp\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"PNG File (*.png)\0*.png\0JPEG File (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0BMP File (*.bmp)\0*.bmp\0All Files (*.*)\0*.*\0";
     ofn.nFilterIndex = 1;
     ofn.lpstrDefExt = L"png";
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (exportCrop) {
+        const auto& rect = m_ctx.cropRect;
+        WICRect region = { static_cast<INT>(rect.left), static_cast<INT>(rect.top),
+            static_cast<INT>(rect.right - rect.left), static_cast<INT>(rect.bottom - rect.top) };
+        fileMemory = m_ctx.rawFileData.ptr;
+        source = GetSaveSource(&region);
+        if (!source) {
+            MessageBoxW(m_ctx.hWnd, L"Could not read the selected area.", L"Save As Error", MB_ICONERROR);
+            return;
+        }
+
+        std::wstring filename = L"Clipboard";
+        if (!m_ctx.loadingFilePath.empty() && m_ctx.loadingFilePath != L"Clipboard Image") {
+            originalPath = m_ctx.loadingFilePath;
+            const wchar_t* base = PathFindFileNameW(originalPath.c_str());
+            const wchar_t* extension = PathFindExtensionW(base);
+            filename.assign(base, extension);
+            if (_wcsicmp(extension, L".jpg") == 0 || _wcsicmp(extension, L".jpeg") == 0) {
+                ofn.lpstrDefExt = _wcsicmp(extension, L".jpeg") == 0 ? L"jpeg" : L"jpg";
+                ofn.nFilterIndex = 2;
+            }
+            else if (_wcsicmp(extension, L".bmp") == 0) {
+                ofn.lpstrDefExt = L"bmp";
+                ofn.nFilterIndex = 3;
+            }
+            DWORD length = GetFullPathNameW(originalPath.c_str(), ARRAYSIZE(folder), folder, nullptr);
+            if (length && length < ARRAYSIZE(folder) && PathRemoveFileSpecW(folder)) {
+                ofn.lpstrInitialDir = folder;
+            }
+        }
+
+        auto area = std::format(L"{}-{}-{}x{}", region.X, region.Y, region.Width, region.Height);
+        wchar_t pattern[MAX_PATH];
+        GetPrivateProfileStringW(L"Settings", L"CropFilenamePattern", DefaultCropNamePattern,
+            pattern, ARRAYSIZE(pattern), m_ctx.settingsPath.c_str());
+        auto name = FormatCropName(pattern, filename, area, ofn.lpstrDefExt);
+        if (name.empty() || name.size() >= ARRAYSIZE(szFile) || name.find_first_of(L"<>:\"/\\|?*") != std::wstring::npos) {
+            name = FormatCropName(DefaultCropNamePattern, filename, area, ofn.lpstrDefExt);
+        }
+        if (name.size() >= ARRAYSIZE(szFile)) {
+            name = FormatCropName(DefaultCropNamePattern, L"Crop", area, ofn.lpstrDefExt);
+        }
+        wcscpy_s(szFile, name.c_str());
+    }
 
     if (!GetSaveFileNameW(&ofn)) return;
 
-    GUID containerFormat = GUID_ContainerFormatPng;
-    const wchar_t* ext = PathFindExtensionW(ofn.lpstrFile);
-    if (ext) {
-        if (_wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0) containerFormat = GUID_ContainerFormatJpeg;
-        else if (_wcsicmp(ext, L".bmp") == 0) containerFormat = GUID_ContainerFormatBmp;
+    std::error_code error;
+    if (exportCrop && !originalPath.empty() &&
+        (_wcsicmp(originalPath.c_str(), szFile) == 0 || std::filesystem::equivalent(originalPath, szFile, error))) {
+        MessageBoxW(m_ctx.hWnd, L"Choose a different filename to keep the original image.", L"Save As Error", MB_ICONERROR);
+        return;
     }
 
-    ComPtr<IWICBitmapSource> source = GetSaveSource(containerFormat);
+    GUID containerFormat = GUID_ContainerFormatPng;
+    const wchar_t* ext = PathFindExtensionW(szFile);
+    if (_wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0) containerFormat = GUID_ContainerFormatJpeg;
+    else if (_wcsicmp(ext, L".bmp") == 0) containerFormat = GUID_ContainerFormatBmp;
+
+    if (!exportCrop) source = GetSaveSource();
     if (!source) {
         MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
         return;
     }
 
-    HRESULT hr = EncodeAndSaveImage(source, ofn.lpstrFile, containerFormat);
-
-    if (SUCCEEDED(hr)) {
-        LoadImageFromFile(ofn.lpstrFile);
-    }
-    else {
+    if (FAILED(EncodeAndSaveImage(source, szFile, containerFormat))) {
         MessageBoxW(m_ctx.hWnd, L"Failed to save image.", L"Save As Error", MB_ICONERROR);
+    }
+    else if (!exportCrop) {
+        LoadImageFromFile(szFile);
     }
 }
 
 #include <map>
 
 void ViewerApp::SaveImage() {
+    if (HasCrop()) {
+        SaveImageAs();
+        return;
+    }
+
     if (m_ctx.currentImageIndex < 0 || m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {
         UINT imgWidth, imgHeight;
         if (GetCurrentImageSize(&imgWidth, &imgHeight)) {
@@ -235,7 +270,7 @@ void ViewerApp::SaveImage() {
     }
 
     const std::wstring originalPath = m_ctx.imageFiles[m_ctx.currentImageIndex];
-    if (m_ctx.rotationAngle == 0 && !m_ctx.isFlippedHorizontal && !m_ctx.isCropActive) {
+    if (m_ctx.rotationAngle == 0 && !m_ctx.isFlippedHorizontal) {
         MessageBoxW(m_ctx.hWnd, Tr(StrId::NoChanges), Tr(StrId::Save), MB_OK | MB_ICONINFORMATION);
         return;
     }
@@ -253,7 +288,7 @@ void ViewerApp::SaveImage() {
             wcscpy_s(newPath, MAX_PATH, originalPath.c_str());
             PathRenameExtensionW(newPath, L".png");
 
-            ComPtr<IWICBitmapSource> source = GetSaveSource(GUID_ContainerFormatPng);
+            ComPtr<IWICBitmapSource> source = GetSaveSource();
             if (!source) {
                 MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
                 return;
@@ -314,7 +349,7 @@ void ViewerApp::SaveImage() {
         return;
     }
 
-    ComPtr<IWICBitmapSource> source = GetSaveSource(containerFormat);
+    ComPtr<IWICBitmapSource> source = GetSaveSource();
     if (!source) {
         MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
         return;
@@ -383,7 +418,7 @@ void ViewerApp::SaveImageWithResize(const std::wstring& filePath, const GUID& co
         }
     }
 
-    source = ApplyCropAndTransform(source);
+    source = ApplyTransform(source);
 
     ComPtr<IWICBitmapScaler> scaler;
     if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapScaler(&scaler))) {
@@ -398,15 +433,6 @@ void ViewerApp::SaveImageWithResize(const std::wstring& filePath, const GUID& co
     else {
         MessageBoxW(m_ctx.hWnd, L"Failed to create image scaler.", L"Resize Error", MB_ICONERROR);
         return;
-    }
-
-    WICPixelFormatGUID sourcePixelFormat{};
-    if (SUCCEEDED(source->GetPixelFormat(&sourcePixelFormat))) {
-        if (containerFormat == GUID_ContainerFormatJpeg && sourcePixelFormat != GUID_WICPixelFormat24bppBGR) {
-            if (ComPtr<IWICFormatConverter> converter = ConvertToFormat(m_ctx.wicFactory.Get(), source.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapPaletteTypeCustom)) {
-                source = converter;
-            }
-        }
     }
 
     HRESULT hr = EncodeAndSaveImage(source, filePath, containerFormat);

@@ -97,7 +97,7 @@ enum ActionID {
     Act_Next = 0, Act_Prev, Act_ZoomIn, Act_ZoomOut, Act_Fit, Act_Actual,
     Act_Fullscreen, Act_RotateCW, Act_RotateCCW, Act_Flip, Act_Crop, Act_CustomZoom, Act_Exit,
     Act_Open, Act_Refresh, Act_Copy, Act_Paste, Act_Save, Act_SaveAs, Act_Delete, Act_Undo,
-    Act_CenterImage, Act_CommitCrop, Act_ToggleOSD, Act_PlayPause, Act_ResumeAnim,
+    Act_CenterImage, Act_ToggleOSD, Act_PlayPause, Act_ResumeAnim,
     Act_AnimNext, Act_AnimPrev, Act_AnimFirst, Act_ContextMenu, Act_Slideshow,
     Act_Count
 };
@@ -191,7 +191,8 @@ struct AppContext {
     UINT originalHeight = 0;
     bool isDownscaled = false;
     float downscaleRatio = 1.0f;
-    std::vector<ComPtr<IWICBitmapSource>> undoStack;
+    float stagedDownscaleRatio = 1.0f;
+    bool stagedDownscaled = false;
     ComPtr<IDWriteTextFormat> textFormat = nullptr;
     ComPtr<ID2D1SolidColorBrush> textBrush = nullptr;
     ComPtr<ID2D1BitmapBrush> checkerboardBrush = nullptr;
@@ -295,11 +296,11 @@ struct AppContext {
     wil::unique_hbrush darkBrush;
     bool isCropMode = false;
     bool isSelectingCropRect = false;
-    bool isCropPending = false;
-    POINT cropStartPoint = { 0 };
-    D2D1_RECT_F cropRectWindow = { 0 };
-    D2D1_RECT_F cropRectLocal = { 0 };
-    bool isCropActive = false;
+    D2D1_RECT_F cropRect = {};
+    D2D1_POINT_2F cropAnchor = {};
+    D2D1_POINT_2F cropDragPoint = {};
+    D2D1_POINT_2F cropDragOffset = {};
+    POINT cropPointer = {};
 
     bool isFading = false;
     ULONGLONG fadeStartTime = 0;
@@ -314,7 +315,6 @@ struct AppContext {
     bool wheelNavigatesImages = false;
     FILETIME lastWriteTime = { 0 };
     bool preserveView = false;
-    float renderScale = 1.0f;
     WORD hotkeys[Act_Count]{};
 
     // Thread Management
@@ -381,7 +381,14 @@ public:
     void SaveImageAs();
     void ResizeImageAction();
     void ApplyEffectsToView();
-    void CommitCrop();
+    void ClearCrop();
+    bool HasCrop() const;
+    bool GetCropImageSize(UINT& width, UINT& height);
+    D2D1::Matrix3x2F CropWindowTransform(UINT width, UINT height);
+    void StartCropDrag(POINT pt);
+    void UpdateCropDrag(POINT pt);
+    void DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
+        float pixelsToBitmapX, float pixelsToBitmapY, bool showHighRes);
     void UpdateViewToCurrentFrame();
     void DeleteCurrentImage();
     void HandleDropFiles(HDROP hDrop);
@@ -403,8 +410,6 @@ public:
     void FlipImage();
     bool GetCurrentImageSize(UINT* width, UINT* height);
     ImageProperties GetCurrentOsdProperties();
-    void ConvertWindowToImagePoint(POINT pt, float& localX, float& localY);
-    void ConvertImageToWindowPoint(float localX, float localY, POINT& pt);
     void UpdateTitleBarTheme(HWND hWnd, BackgroundColor bgColor);
     bool ReadSingleInstanceSetting() const;
     void WriteSingleInstanceSetting(bool enabled);
@@ -464,9 +469,9 @@ private:
     }
 
     HRESULT EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
-    ComPtr<IWICBitmapSource> GetSaveSource(const GUID& targetFormat);
+    ComPtr<IWICBitmapSource> GetSaveSource(const WICRect* crop = nullptr);
     void SaveImageWithResize(const std::wstring& filePath, const GUID& containerFormat, UINT newWidth, UINT newHeight);
-    ComPtr<IWICBitmapSource> ApplyCropAndTransform(ComPtr<IWICBitmapSource> source);
+    ComPtr<IWICBitmapSource> ApplyTransform(ComPtr<IWICBitmapSource> source);
 
     // IO Helpers
     bool IsSequenceValid(int seqId);

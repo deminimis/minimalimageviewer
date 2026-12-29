@@ -167,9 +167,11 @@ Supports a wide range of formats using WIC + custom decoders:
 
 - **Crop Tool**
   - `C` → Enable crop
-  - Drag selection
-  - `Enter` → Apply
-  - `Esc` → Cancel
+  - Drag to select an area, or drag a corner handle to resize it. A magnifier shows the active corner during the drag.
+  - Scroll to zoom and Shift-drag to pan while the selection follows the image.
+  - `Ctrl+Shift+S` → Export a copy beside the source image and keep the source and selection open.
+  - `Ctrl+Z` → Clear the selection. `Esc` or `C` exits crop mode.
+  - Full-resolution export uses the same Windows codecs as Deep Zoom. Large images loaded through built-in fallback decoders export at preview resolution.
 
 - **Resize Tool**
   - Custom dimensions
@@ -317,7 +319,8 @@ Supports a wide range of formats using WIC + custom decoders:
 
 ### 💾 Portable Configuration
 
-- Settings stored in: minimal_image_viewer_settings.ini
+- Settings are stored in `MIV-settings.ini`.
+- Set `CropFilenamePattern={filename}_{area}.{ext}` under `[Settings]` to customize crop names. For example, cropping a 320×240 rectangle starting at pixel (10, 20) from `photo.jpg` suggests `photo_10-20-320x240.jpg`. The coordinates refer to the source image before rotation or flipping. PNG is the default for source formats other than PNG, JPEG, and BMP.
 
 - No registry usage
 - Fully portable between systems
@@ -328,7 +331,6 @@ Supports a wide range of formats using WIC + custom decoders:
 
 - Atomic saves (temp file replacement)
 - Recycle Bin deletion (recoverable)
-- Memory-limited undo stack
 - Large image safeguards
 
 

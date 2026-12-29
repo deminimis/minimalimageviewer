@@ -80,10 +80,10 @@ void ViewerApp::CreateDeviceResources() {
         hr = S_OK;
         if (SUCCEEDED(hr)) { hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &m_ctx.textBrush); }
         if (SUCCEEDED(hr)) {
-            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.7f), &m_ctx.cropRectBrush);
+            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &m_ctx.cropRectBrush);
         }
         if (SUCCEEDED(hr)) {
-            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.5f), &m_ctx.fadeBrush);
+            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.55f), &m_ctx.fadeBrush);
         }
         if (SUCCEEDED(hr)) {
             float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
@@ -223,6 +223,17 @@ void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget) {
     renderTarget->DrawTextLayout(D2D1::Point2F(textRect.left, textRect.top), textLayout.Get(), m_ctx.textBrush.Get());
 }
 
+static D2D1::Matrix3x2F BitmapTransform(const AppContext& ctx, D2D1_SIZE_F bitmapSize,
+    D2D1_SIZE_F viewport, float ratioX, float ratioY) {
+    auto center = D2D1::Point2F(bitmapSize.width / 2, bitmapSize.height / 2);
+    float scaleX = (ctx.isFlippedHorizontal ? -ctx.zoomFactor : ctx.zoomFactor) / ratioX;
+    float scaleY = ctx.zoomFactor / ratioY;
+    return D2D1::Matrix3x2F::Rotation(static_cast<float>(ctx.rotationAngle), center) *
+        D2D1::Matrix3x2F::Scale(scaleX, scaleY, center) *
+        D2D1::Matrix3x2F::Translation(viewport.width / 2 - center.x + ctx.offsetX,
+            viewport.height / 2 - center.y + ctx.offsetY);
+}
+
 void ViewerApp::Render() {
     CreateDeviceResources();
     if (!m_ctx.renderTarget) return;
@@ -343,24 +354,12 @@ void ViewerApp::Render() {
             }
 
             D2D1_SIZE_F rtSize = m_ctx.renderTarget->GetSize();
-            D2D1_POINT_2F bmpCenter = D2D1::Point2F(bmpSize.width / 2.f, bmpSize.height / 2.f);
-            D2D1_POINT_2F windowCenter = D2D1::Point2F(rtSize.width / 2.f, rtSize.height / 2.f);
-
-            // Calculate ratio individually to prevent integer truncation scaling offsets
-            float ratioX = m_ctx.isDownscaled ? (bmpSize.width / static_cast<float>(m_ctx.originalWidth)) : 1.0f;
-            float ratioY = m_ctx.isDownscaled ? (bmpSize.height / static_cast<float>(m_ctx.originalHeight)) : 1.0f;
-
-            float nativeScaleX = m_ctx.isDownscaled ? (1.0f / ratioX) : 1.0f;
-            float nativeScaleY = m_ctx.isDownscaled ? (1.0f / ratioY) : 1.0f;
-
-            float scaleX = (m_ctx.isFlippedHorizontal ? -m_ctx.zoomFactor : m_ctx.zoomFactor) * nativeScaleX;
-            float scaleY = m_ctx.zoomFactor * nativeScaleY;
-
-            m_ctx.renderTarget->SetTransform(
-                D2D1::Matrix3x2F::Rotation(static_cast<float>(m_ctx.rotationAngle), bmpCenter)*
-                D2D1::Matrix3x2F::Scale(scaleX, scaleY, bmpCenter)*
-                D2D1::Matrix3x2F::Translation(windowCenter.x - bmpCenter.x + m_ctx.offsetX, windowCenter.y - bmpCenter.y + m_ctx.offsetY)
-            );
+            // Keep the exact width and height ratios of the preview.
+            float ratioX = m_ctx.isDownscaled ? bmpSize.width / m_ctx.originalWidth : 1.0f;
+            float ratioY = m_ctx.isDownscaled ? bmpSize.height / m_ctx.originalHeight : 1.0f;
+            auto transform = BitmapTransform(m_ctx, bmpSize, rtSize, ratioX, ratioY);
+            m_ctx.renderTarget->SetTransform(transform);
+            bool drewHighRes = false;
             float opacity = 1.0f;
             if (m_ctx.isFading) {
                 ULONGLONG elapsed = GetTickCount64() - m_ctx.fadeStartTime;
@@ -391,7 +390,7 @@ void ViewerApp::Render() {
                 );
 
                 // Hardware-Accelerated Deep Zoom
-                bool useHighRes = m_ctx.isDownscaled && m_ctx.zoomFactor > m_ctx.downscaleRatio && !m_ctx.rawFileData.empty() && !m_ctx.isFading;
+                bool useHighRes = m_ctx.isDownscaled && m_ctx.zoomFactor > m_ctx.downscaleRatio && m_ctx.wicStream && !m_ctx.rawFileData.empty() && !m_ctx.isFading;
                 if (useHighRes) {
                     ComPtr<ID2D1DeviceContext5> dc5;
                     if (SUCCEEDED(m_ctx.renderTarget->QueryInterface(IID_PPV_ARGS(&dc5)))) {
@@ -435,34 +434,16 @@ void ViewerApp::Render() {
 
                             // Restore original transform
                             dc5->SetTransform(currentTransform);
+                            drewHighRes = true;
                         }
                     }
                 }
             }
 
-            if ((m_ctx.isSelectingCropRect || m_ctx.isCropPending) && m_ctx.fadeBrush) {
-                D2D1_RECT_F localRect;
-                if (m_ctx.isSelectingCropRect) {
-                    float x1, y1, x2, y2;
-                    ConvertWindowToImagePoint(m_ctx.cropStartPoint, x1, y1);
-                    POINT endPoint = { (LONG)m_ctx.cropRectWindow.right, (LONG)m_ctx.cropRectWindow.bottom };
-                    ConvertWindowToImagePoint(endPoint, x2, y2);
-                    localRect = D2D1::RectF(std::min(x1, x2), std::min(y1, y2), std::max(x1, x2), std::max(y1, y2));
-                }
-                else {
-                    localRect = m_ctx.cropRectLocal;
-                }
-
-                localRect.left = std::max(0.0f, localRect.left);
-                localRect.top = std::max(0.0f, localRect.top);
-                localRect.right = std::min(bmpSize.width, localRect.right);
-                localRect.bottom = std::min(bmpSize.height, localRect.bottom);
-                if (localRect.left < localRect.right && localRect.top < localRect.bottom) {
-                    m_ctx.renderTarget->FillRectangle(D2D1::RectF(0.0f, 0.0f, bmpSize.width, localRect.top), m_ctx.fadeBrush.Get());
-                    m_ctx.renderTarget->FillRectangle(D2D1::RectF(0.0f, localRect.bottom, bmpSize.width, bmpSize.height), m_ctx.fadeBrush.Get());
-                    m_ctx.renderTarget->FillRectangle(D2D1::RectF(0.0f, localRect.top, localRect.left, localRect.bottom), m_ctx.fadeBrush.Get());
-                    m_ctx.renderTarget->FillRectangle(D2D1::RectF(localRect.right, localRect.top, bmpSize.width, localRect.bottom), m_ctx.fadeBrush.Get());
-                }
+            UINT cropWidth, cropHeight;
+            if (bitmapToDraw && m_ctx.isCropMode && GetCropImageSize(cropWidth, cropHeight)) {
+                DrawCropOverlay(bitmapToDraw.Get(), transform,
+                    bmpSize.width / cropWidth, bmpSize.height / cropHeight, drewHighRes);
             }
         }
         else if (!hasImage && !m_ctx.isLoading && m_ctx.textFormat && m_ctx.textBrush) {
@@ -500,65 +481,6 @@ void ViewerApp::Render() {
 
         if (m_ctx.isOsdVisible && hasImage) {
             DrawOsdOverlay(m_ctx.renderTarget.Get());
-        }
-
-        if (m_ctx.isSelectingCropRect && m_ctx.cropRectBrush) {
-            m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-            D2D1_RECT_F rect = m_ctx.cropRectWindow;
-            if (rect.left > rect.right) std::swap(rect.left, rect.right);
-            if (rect.top > rect.bottom) std::swap(rect.top, rect.bottom);
-            m_ctx.cropRectBrush->SetColor(D2D1::ColorF(D2D1::ColorF::White, 0.7f));
-            m_ctx.renderTarget->DrawRectangle(rect, m_ctx.cropRectBrush.Get(), 1.0f);
-        }
-        else if (m_ctx.isCropPending && m_ctx.cropRectBrush) {
-            POINT p1, p2, p3, p4;
-            ConvertImageToWindowPoint(m_ctx.cropRectLocal.left, m_ctx.cropRectLocal.top, p1);
-            ConvertImageToWindowPoint(m_ctx.cropRectLocal.right, m_ctx.cropRectLocal.top, p2);
-            ConvertImageToWindowPoint(m_ctx.cropRectLocal.right, m_ctx.cropRectLocal.bottom, p3);
-            ConvertImageToWindowPoint(m_ctx.cropRectLocal.left, m_ctx.cropRectLocal.bottom, p4);
-
-            float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
-            float lineThick = 2.0f * dpiScale;
-
-            m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-            m_ctx.cropRectBrush->SetColor(D2D1::ColorF(D2D1::ColorF::White, 0.7f));
-            m_ctx.renderTarget->DrawLine(D2D1::Point2F((float)p1.x, (float)p1.y), D2D1::Point2F((float)p2.x, (float)p2.y), m_ctx.cropRectBrush.Get(), lineThick);
-            m_ctx.renderTarget->DrawLine(D2D1::Point2F((float)p2.x, (float)p2.y), D2D1::Point2F((float)p3.x, (float)p3.y), m_ctx.cropRectBrush.Get(), lineThick);
-            m_ctx.renderTarget->DrawLine(D2D1::Point2F((float)p3.x, (float)p3.y), D2D1::Point2F((float)p4.x, (float)p4.y), m_ctx.cropRectBrush.Get(), lineThick);
-            m_ctx.renderTarget->DrawLine(D2D1::Point2F((float)p4.x, (float)p4.y), D2D1::Point2F((float)p1.x, (float)p1.y), m_ctx.cropRectBrush.Get(), lineThick);
-        }
-
-        if (m_ctx.isCropPending && m_ctx.textFormat && m_ctx.textBrush) {
-            float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
-            D2D1_SIZE_F rtSize = m_ctx.renderTarget->GetSize();
-            D2D1_RECT_F layoutRect = D2D1::RectF(
-                0.0f,
-                10.0f * dpiScale,
-                rtSize.width,
-                rtSize.height
-            );
-            D2D1_COLOR_F textColor;
-            if (m_ctx.bgColor == BackgroundColor::White) {
-                textColor = D2D1::ColorF(D2D1::ColorF::Black);
-            }
-            else {
-                textColor = D2D1::ColorF(D2D1::ColorF::White);
-            }
-            m_ctx.textBrush->SetColor(textColor);
-
-            m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-            m_ctx.textFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            const wchar_t* cropTxt = Tr(StrId::CropPrompt);
-            m_ctx.renderTarget->DrawTextW(
-                cropTxt,
-                static_cast<UINT32>(wcslen(cropTxt)),
-                m_ctx.textFormat.Get(),
-                layoutRect,
-                m_ctx.textBrush.Get()
-            );
-            m_ctx.textFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         }
     }
 
@@ -637,67 +559,182 @@ void ViewerApp::FlipImage() {
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
-void ViewerApp::ConvertWindowToImagePoint(POINT pt, float& localX, float& localY) {
-    UINT imgWidth, imgHeight;
-    if (!GetCurrentImageSize(&imgWidth, &imgHeight)) {
-        localX = 0; localY = 0;
-        return;
+bool ViewerApp::GetCropImageSize(UINT& width, UINT& height) {
+    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+    if (m_ctx.isLoading || m_ctx.isSvg || !m_ctx.wicConverterOriginal) return false;
+    if (m_ctx.isDownscaled) {
+        width = m_ctx.originalWidth;
+        height = m_ctx.originalHeight;
     }
-
-    RECT cr;
-    GetClientRect(m_ctx.hWnd, &cr);
-    D2D1_POINT_2F windowCenter = D2D1::Point2F((cr.right - cr.left) / 2.0f, (cr.bottom - cr.top) / 2.0f);
-    D2D1_POINT_2F bmpCenter = D2D1::Point2F(imgWidth / 2.0f, imgHeight / 2.0f);
-
-    float scaleX = (m_ctx.isFlippedHorizontal ? -m_ctx.zoomFactor : m_ctx.zoomFactor);
-    float scaleY = m_ctx.zoomFactor;
-    if (scaleX == 0.0f) scaleX = 1.0f;
-    if (scaleY == 0.0f) scaleY = 1.0f;
-
-    D2D1::Matrix3x2F transform =
-        D2D1::Matrix3x2F::Rotation(static_cast<float>(m_ctx.rotationAngle), bmpCenter) *
-        D2D1::Matrix3x2F::Scale(scaleX, scaleY, bmpCenter) *
-        D2D1::Matrix3x2F::Translation(windowCenter.x - bmpCenter.x + m_ctx.offsetX, windowCenter.y - bmpCenter.y + m_ctx.offsetY);
-
-    transform.Invert();
-    D2D1_POINT_2F result = transform.TransformPoint(D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y)));
-
-    localX = result.x;
-    localY = result.y;
-
-    if (m_ctx.renderScale > 0.0f && m_ctx.renderScale != 1.0f) {
-        localX /= m_ctx.renderScale;
-        localY /= m_ctx.renderScale;
+    else if (FAILED(m_ctx.wicConverterOriginal->GetSize(&width, &height))) {
+        return false;
     }
+    return width > 0 && height > 0;
 }
 
-void ViewerApp::ConvertImageToWindowPoint(float localX, float localY, POINT& pt) {
-    UINT imgWidth, imgHeight;
-    if (!GetCurrentImageSize(&imgWidth, &imgHeight)) {
-        pt = { 0, 0 };
-        return;
+D2D1::Matrix3x2F ViewerApp::CropWindowTransform(UINT width, UINT height) {
+    UINT bitmapWidth = width, bitmapHeight = height;
+    IWICBitmapSource* source = m_ctx.isAnimated ? m_ctx.currentAnimatedConverter.Get() : m_ctx.wicConverter.Get();
+    if (source) source->GetSize(&bitmapWidth, &bitmapHeight);
+
+    RECT client;
+    GetClientRect(m_ctx.hWnd, &client);
+    auto viewport = D2D1::SizeF(static_cast<float>(client.right), static_cast<float>(client.bottom));
+    auto bitmapSize = D2D1::SizeF(static_cast<float>(bitmapWidth), static_cast<float>(bitmapHeight));
+    float ratioX = bitmapSize.width / width;
+    float ratioY = bitmapSize.height / height;
+    return D2D1::Matrix3x2F::Scale(ratioX, ratioY, D2D1::Point2F()) *
+        BitmapTransform(m_ctx, bitmapSize, viewport,
+            m_ctx.isDownscaled ? ratioX : 1.0f, m_ctx.isDownscaled ? ratioY : 1.0f);
+}
+
+bool ViewerApp::HasCrop() const {
+    const auto& rect = m_ctx.cropRect;
+    return rect.left < rect.right && rect.top < rect.bottom;
+}
+
+void ViewerApp::ClearCrop() {
+    bool wasSelecting = m_ctx.isSelectingCropRect;
+    m_ctx.isSelectingCropRect = false;
+    m_ctx.cropRect = {};
+    if (wasSelecting && GetCapture() == m_ctx.hWnd) ReleaseCapture();
+}
+
+static D2D1_POINT_2F CropCorner(D2D1_RECT_F rect, int corner) {
+    return D2D1::Point2F(corner & 1 ? rect.right : rect.left, corner & 2 ? rect.bottom : rect.top);
+}
+
+static D2D1_POINT_2F ClampCropPoint(D2D1_POINT_2F point, UINT width, UINT height) {
+    return D2D1::Point2F(std::clamp(std::round(point.x), 0.0f, static_cast<float>(width)),
+        std::clamp(std::round(point.y), 0.0f, static_cast<float>(height)));
+}
+
+void ViewerApp::StartCropDrag(POINT pt) {
+    UINT width, height;
+    if (!GetCropImageSize(width, height)) return;
+
+    auto transform = CropWindowTransform(width, height);
+    auto inverse = transform;
+    if (!inverse.Invert()) return;
+
+    auto pointer = D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y));
+    auto point = inverse.TransformPoint(pointer);
+    m_ctx.cropAnchor = ClampCropPoint(point, width, height);
+    m_ctx.cropDragOffset = {};
+
+    if (HasCrop()) {
+        float hitRadius = 9.0f * GetDpiForWindow(m_ctx.hWnd) / 96.0f;
+        float closest = hitRadius * hitRadius;
+        for (int corner = 0; corner < 4; ++corner) {
+            auto imageCorner = CropCorner(m_ctx.cropRect, corner);
+            auto handle = transform.TransformPoint(imageCorner);
+            float dx = pointer.x - handle.x;
+            float dy = pointer.y - handle.y;
+            float distance = dx * dx + dy * dy;
+            if (distance < closest) {
+                closest = distance;
+                m_ctx.cropAnchor = CropCorner(m_ctx.cropRect, corner ^ 3);
+                m_ctx.cropDragOffset = D2D1::Point2F(imageCorner.x - point.x, imageCorner.y - point.y);
+            }
+        }
+    }
+    m_ctx.isSelectingCropRect = true;
+    SetCapture(m_ctx.hWnd);
+    UpdateCropDrag(pt);
+    InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+}
+
+void ViewerApp::UpdateCropDrag(POINT pt) {
+    UINT width, height;
+    if (!GetCropImageSize(width, height)) return;
+    auto inverse = CropWindowTransform(width, height);
+    if (!inverse.Invert()) return;
+    auto point = inverse.TransformPoint(D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y)));
+    point.x += m_ctx.cropDragOffset.x;
+    point.y += m_ctx.cropDragOffset.y;
+    point = ClampCropPoint(point, width, height);
+    m_ctx.cropPointer = pt;
+    m_ctx.cropDragPoint = point;
+    const auto& anchor = m_ctx.cropAnchor;
+    m_ctx.cropRect = D2D1::RectF(std::min(anchor.x, point.x), std::min(anchor.y, point.y),
+        std::max(anchor.x, point.x), std::max(anchor.y, point.y));
+}
+
+void ViewerApp::DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
+    float pixelsToBitmapX, float pixelsToBitmapY, bool showHighRes) {
+    auto* target = m_ctx.renderTarget.Get();
+    auto* outline = m_ctx.cropRectBrush.Get();
+    auto* shade = m_ctx.fadeBrush.Get();
+    if (!outline || !shade) return;
+
+    auto size = bitmap->GetSize();
+    float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
+    auto toBitmap = D2D1::Matrix3x2F::Scale(pixelsToBitmapX, pixelsToBitmapY, D2D1::Point2F());
+    auto toWindow = toBitmap * transform;
+    if (HasCrop()) {
+        const auto& crop = m_ctx.cropRect;
+        auto topLeft = toBitmap.TransformPoint(CropCorner(crop, 0));
+        auto bottomRight = toBitmap.TransformPoint(CropCorner(crop, 3));
+        target->FillRectangle(D2D1::RectF(0, 0, size.width, topLeft.y), shade);
+        target->FillRectangle(D2D1::RectF(0, bottomRight.y, size.width, size.height), shade);
+        target->FillRectangle(D2D1::RectF(0, topLeft.y, topLeft.x, bottomRight.y), shade);
+        target->FillRectangle(D2D1::RectF(bottomRight.x, topLeft.y, size.width, bottomRight.y), shade);
+
+        target->SetTransform(D2D1::Matrix3x2F::Identity());
+        auto first = toWindow.TransformPoint(CropCorner(crop, 0));
+        auto opposite = toWindow.TransformPoint(CropCorner(crop, 3));
+        target->DrawRectangle(D2D1::RectF(std::min(first.x, opposite.x), std::min(first.y, opposite.y),
+            std::max(first.x, opposite.x), std::max(first.y, opposite.y)), outline, dpiScale);
+        float handleRadius = 3.0f * dpiScale;
+        for (int corner = 0; corner < 4; ++corner) {
+            auto p = toWindow.TransformPoint(CropCorner(crop, corner));
+            auto handle = D2D1::RectF(p.x - handleRadius, p.y - handleRadius, p.x + handleRadius, p.y + handleRadius);
+            target->FillRectangle(handle, outline);
+            target->DrawRectangle(handle, shade, dpiScale);
+        }
     }
 
-    if (m_ctx.renderScale > 0.0f && m_ctx.renderScale != 1.0f) {
-        localX *= m_ctx.renderScale;
-        localY *= m_ctx.renderScale;
+    if (!m_ctx.isSelectingCropRect) return;
+    auto viewport = target->GetSize();
+    constexpr float sampleRadius = 20.0f;
+    float scale = 2.0f * dpiScale;
+    float extent = sampleRadius * scale * 2;
+    if (viewport.width < extent || viewport.height < extent) return;
+    float margin = 16.0f * dpiScale;
+    float x = static_cast<float>(m_ctx.cropPointer.x);
+    float y = static_cast<float>(m_ctx.cropPointer.y);
+    x = std::clamp(x + margin + extent <= viewport.width ? x + margin : x - margin - extent, 0.0f, viewport.width - extent);
+    y = std::clamp(y + margin + extent <= viewport.height ? y + margin : y - margin - extent, 0.0f, viewport.height - extent);
+    auto lens = D2D1::RectF(x, y, x + extent, y + extent);
+
+    auto point = m_ctx.cropDragPoint;
+    auto sample = D2D1::RectF(point.x - sampleRadius, point.y - sampleRadius,
+        point.x + sampleRadius, point.y + sampleRadius);
+    auto region = D2D1::RectF(std::max(sample.left, 0.0f), std::max(sample.top, 0.0f),
+        std::min(sample.right, size.width / pixelsToBitmapX), std::min(sample.bottom, size.height / pixelsToBitmapY));
+    auto dest = D2D1::RectF(x + (region.left - sample.left) * scale, y + (region.top - sample.top) * scale,
+        x + (region.right - sample.left) * scale, y + (region.bottom - sample.top) * scale);
+
+    target->SetTransform(D2D1::Matrix3x2F::Identity());
+    outline->SetColor(D2D1::ColorF(D2D1::ColorF::Black));
+    target->FillRectangle(lens, outline);
+    outline->SetColor(D2D1::ColorF(D2D1::ColorF::White));
+    if (showHighRes) {
+        target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F()) *
+            D2D1::Matrix3x2F::Translation(x - sample.left * scale, y - sample.top * scale));
+        target->DrawImage(m_ctx.highResImageSource.Get(), D2D1::Point2F(region.left, region.top), region,
+            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        target->SetTransform(D2D1::Matrix3x2F::Identity());
     }
-
-    RECT cr;
-    GetClientRect(m_ctx.hWnd, &cr);
-    D2D1_POINT_2F windowCenter = D2D1::Point2F((cr.right - cr.left) / 2.0f, (cr.bottom - cr.top) / 2.0f);
-    D2D1_POINT_2F bmpCenter = D2D1::Point2F(imgWidth / 2.0f, imgHeight / 2.0f);
-
-    float scaleX = m_ctx.isFlippedHorizontal ? -m_ctx.zoomFactor : m_ctx.zoomFactor;
-    float scaleY = m_ctx.zoomFactor;
-
-    D2D1::Matrix3x2F transform =
-        D2D1::Matrix3x2F::Rotation(static_cast<float>(m_ctx.rotationAngle), bmpCenter) *
-        D2D1::Matrix3x2F::Scale(scaleX, scaleY, bmpCenter) *
-        D2D1::Matrix3x2F::Translation(windowCenter.x - bmpCenter.x + m_ctx.offsetX, windowCenter.y - bmpCenter.y + m_ctx.offsetY);
-
-    D2D1_POINT_2F result = transform.TransformPoint(D2D1::Point2F(localX, localY));
-
-    pt.x = static_cast<LONG>(std::round(result.x));
-    pt.y = static_cast<LONG>(std::round(result.y));
+    else {
+        auto sourceRect = D2D1::RectF(region.left * pixelsToBitmapX, region.top * pixelsToBitmapY,
+            region.right * pixelsToBitmapX, region.bottom * pixelsToBitmapY);
+        target->DrawBitmap(bitmap, dest, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, sourceRect);
+    }
+    auto center = D2D1::Point2F(x + extent / 2, y + extent / 2);
+    target->DrawLine(D2D1::Point2F(center.x - margin / 2, center.y),
+        D2D1::Point2F(center.x + margin / 2, center.y), outline, dpiScale);
+    target->DrawLine(D2D1::Point2F(center.x, center.y - margin / 2),
+        D2D1::Point2F(center.x, center.y + margin / 2), outline, dpiScale);
+    target->DrawRectangle(lens, outline, dpiScale);
 }
