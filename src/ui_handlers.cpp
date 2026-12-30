@@ -373,6 +373,10 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_APP_IMAGE_LOADED:
         FinalizeImageLoad(true, static_cast<int>(wParam));
         break;
+    case WM_APP_PNG_SAVE_FAILED:
+        MessageBoxW(hWnd, L"Could not save the PNG copy. Check that the destination is writable or choose a different filename.",
+            L"Save Error", MB_OK | MB_ICONERROR);
+        break;
     case WM_APP_IMAGE_LOAD_FAILED:
         KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
         if (lParam != 0) {

@@ -135,6 +135,12 @@ ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource(const WICRect* crop) {
 }
 
 static constexpr wchar_t DefaultCropNamePattern[] = L"{filename}_{area}.{ext}";
+static constexpr wchar_t PngSaveFilter[] = L"PNG File (*.png)\0*.png\0";
+
+static bool SavesAsPngCopy(const wchar_t* extension) {
+    return _wcsicmp(extension, L".webp") == 0 || _wcsicmp(extension, L".heic") == 0 ||
+        _wcsicmp(extension, L".heif") == 0 || _wcsicmp(extension, L".avif") == 0;
+}
 
 static std::wstring FormatCropName(std::wstring_view pattern, std::wstring_view filename,
     std::wstring_view area, std::wstring_view ext) {
@@ -236,6 +242,10 @@ void ViewerApp::SaveImageAs() {
 
     GUID containerFormat = GUID_ContainerFormatPng;
     const wchar_t* ext = PathFindExtensionW(szFile);
+    if (SavesAsPngCopy(ext)) {
+        MessageBoxW(m_ctx.hWnd, L"Choose a PNG, JPEG, or BMP filename for the exported image.", L"Save As Error", MB_ICONERROR);
+        return;
+    }
     if (_wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0) containerFormat = GUID_ContainerFormatJpeg;
     else if (_wcsicmp(ext, L".bmp") == 0) containerFormat = GUID_ContainerFormatBmp;
 
@@ -279,62 +289,84 @@ void ViewerApp::SaveImage() {
     static std::map<std::wstring, uint64_t> s_pendingSaves;
     static std::mutex s_savesMutex;
 
-    // AVIF/HEIC/WebP save prompt
     const wchar_t* ext = PathFindExtensionW(originalPath.c_str());
-    if (ext && (_wcsicmp(ext, L".heic") == 0 || _wcsicmp(ext, L".heif") == 0 || _wcsicmp(ext, L".avif") == 0 || _wcsicmp(ext, L".webp") == 0)) {
-        if (MessageBoxW(m_ctx.hWnd, L"HEIC, AVIF, and WebP files cannot be natively overwritten. Would you like to save your edits as a PNG instead?", L"Save Edits", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+    if (SavesAsPngCopy(ext)) {
+        auto fileMemory = m_ctx.rawFileData.ptr;
+        auto source = GetSaveSource();
+        if (!source) {
+            MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
+            return;
+        }
 
-            wchar_t newPath[MAX_PATH];
-            wcscpy_s(newPath, MAX_PATH, originalPath.c_str());
-            PathRenameExtensionW(newPath, L".png");
+        wchar_t folder[MAX_PATH]{};
+        const DWORD length = GetFullPathNameW(originalPath.c_str(), ARRAYSIZE(folder), folder, nullptr);
+        wchar_t newPath[MAX_PATH] = L"Untitled.png";
+        const wchar_t* name = PathFindFileNameW(originalPath.c_str());
+        const auto stemLength = static_cast<size_t>(ext - name);
+        if (stemLength + 4 < ARRAYSIZE(newPath)) {
+            wcsncpy_s(newPath, name, stemLength);
+            wcscat_s(newPath, L".png");
+        }
 
-            ComPtr<IWICBitmapSource> source = GetSaveSource();
-            if (!source) {
-                MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
-                return;
-            }
+        OPENFILENAMEW ofn = { sizeof(ofn) };
+        ofn.hwndOwner = m_ctx.hWnd;
+        ofn.lpstrTitle = L"Save Edits as PNG";
+        ofn.lpstrInitialDir = length && length < ARRAYSIZE(folder) && PathRemoveFileSpecW(folder) ? folder : nullptr;
+        ofn.lpstrFile = newPath;
+        ofn.nMaxFile = ARRAYSIZE(newPath);
+        ofn.lpstrFilter = PngSaveFilter;
+        ofn.nFilterIndex = 1;
+        ofn.lpstrDefExt = L"png";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetSaveFileNameW(&ofn)) return;
 
-            uint64_t saveId = GetTickCount64();
-            std::wstring finalPath = newPath;
-            std::wstring tempPath = finalPath + L"." + std::to_wstring(saveId) + L".tmp_save";
+        if (_wcsicmp(PathFindExtensionW(newPath), L".png") != 0) {
+            MessageBoxW(m_ctx.hWnd, L"Choose a filename ending in .png.", L"Save Error", MB_ICONERROR);
+            return;
+        }
 
+        const std::wstring finalPath = newPath;
+        const uint64_t saveId = GetTickCount64();
+        const std::wstring tempPath = finalPath + L"." + std::to_wstring(saveId) + L".tmp_save";
+        const DWORD moveFlags = GetFileAttributesW(finalPath.c_str()) == INVALID_FILE_ATTRIBUTES ? 0 : MOVEFILE_REPLACE_EXISTING;
+        {
+            std::lock_guard<std::mutex> lock(s_savesMutex);
+            s_pendingSaves[finalPath] = saveId;
+        }
+
+        m_ctx.RunBackgroundTask([this, source, fileMemory, finalPath, tempPath, moveFlags, saveId]() {
             {
                 std::lock_guard<std::mutex> lock(s_savesMutex);
-                s_pendingSaves[finalPath] = saveId;
+                const auto pending = s_pendingSaves.find(finalPath);
+                if (pending == s_pendingSaves.end() || pending->second != saveId) return;
             }
 
-            // Capture the shared_ptr to keep the underlying file memory alive in the background
-            std::shared_ptr<BYTE[]> fileMemory = m_ctx.rawFileData.ptr;
-
-            m_ctx.RunBackgroundTask([this, source, fileMemory, finalPath, tempPath, saveId]() {
-                if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
+            HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (SUCCEEDED(hr)) {
                 wil::unique_couninitialize_call cleanupCOM;
+                hr = EncodeAndSaveImage(source, tempPath, GUID_ContainerFormatPng);
+            }
 
-                {
-                    std::lock_guard<std::mutex> lock(s_savesMutex);
-                    if (s_pendingSaves[finalPath] != saveId) return; // Superseded before starting
-                }
-
-                if (SUCCEEDED(EncodeAndSaveImage(source, tempPath, GUID_ContainerFormatPng))) {
-                    {
-                        std::lock_guard<std::mutex> lock(s_savesMutex);
-                        if (s_pendingSaves[finalPath] != saveId) {
-                            DeleteFileW(tempPath.c_str());
-                            return; // Superseded during encoding
-                        }
-                    }
-                    if (MoveFileExW(tempPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-                        PostMessageW(m_ctx.hWnd, WM_COMMAND, IDM_REFRESH, 0);
-                    }
-                    else {
-                        DeleteFileW(tempPath.c_str());
-                    }
-                }
-                else {
+            bool saved = false;
+            {
+                std::lock_guard<std::mutex> lock(s_savesMutex);
+                const auto pending = s_pendingSaves.find(finalPath);
+                if (pending == s_pendingSaves.end() || pending->second != saveId) {
                     DeleteFileW(tempPath.c_str());
+                    return;
                 }
-                });
-        }
+                saved = SUCCEEDED(hr) && MoveFileExW(tempPath.c_str(), finalPath.c_str(), moveFlags);
+                s_pendingSaves.erase(pending);
+            }
+
+            if (saved) {
+                PostMessageW(m_ctx.hWnd, WM_COMMAND, IDM_REFRESH, 0);
+            }
+            else {
+                DeleteFileW(tempPath.c_str());
+                PostMessageW(m_ctx.hWnd, WM_APP_PNG_SAVE_FAILED, 0, 0);
+            }
+        });
         return;
     }
 

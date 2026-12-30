@@ -54,6 +54,31 @@ static void* AllocateQoiBuffer(size_t size) {
 
 static constexpr DWORD MAX_SVG_FILE_SIZE = 10 * 1024 * 1024;
 
+static bool ShowHeifCodecHelp(HWND window, const wchar_t* extension) {
+    const wchar_t* message;
+    const wchar_t* storePage;
+    if (extension && _wcsicmp(extension, L".avif") == 0) {
+        message = L"Windows could not decode this AVIF image. Check that HEIF Image Extensions and AV1 Video Extension are installed, then reopen the image.\n\nOpen AV1 Video Extension in the Microsoft Store?";
+        storePage = L"ms-windows-store://pdp/?ProductId=9MVZQVXJBQ9V";
+    }
+    else if (extension && _wcsicmp(extension, L".heic") == 0) {
+        message = L"Windows could not decode this HEIC image. Check that HEIF Image Extensions and HEVC Video Extensions are installed, then reopen the image. The HEVC extension may be a paid download.\n\nOpen HEVC Video Extensions in the Microsoft Store?";
+        storePage = L"ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7";
+    }
+    else if (extension && _wcsicmp(extension, L".heif") == 0) {
+        message = L"Windows could not decode this HEIF image. Check that HEIF Image Extensions is installed. Depending on the image, you may also need HEVC Video Extensions or AV1 Video Extension.\n\nOpen HEIF Image Extensions in the Microsoft Store?";
+        storePage = L"ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG";
+    }
+    else {
+        return false;
+    }
+
+    if (MessageBoxW(window, message, L"Image Codec Help", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+        ShellExecuteW(nullptr, L"open", storePage, nullptr, nullptr, SW_SHOW);
+    }
+    return true;
+}
+
 static bool HasOnlyLocalSvgUrls(const wchar_t* value) {
     while (const wchar_t* url = StrStrIW(value, L"url(")) {
         value = url + 4;
@@ -621,13 +646,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         }
 
         if (FAILED(hr)) {
-            // Intercept HEIC/AVIF failures and prompt to install native codec
-            if (ext && (_wcsicmp(ext, L".heic") == 0 || _wcsicmp(ext, L".heif") == 0 || _wcsicmp(ext, L".avif") == 0)) {
-                if (MessageBoxW(m_ctx.hWnd,
-                    L"To view HEIC and AVIF images natively, you need the free 'HEIF Image Extensions' from the Microsoft Store.\n\nWould you like to open the Store page?",
-                    L"Missing Image Codec", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-                    ShellExecuteW(nullptr, L"open", L"ms-windows-store://pdp/?ProductId=9PMMSR1CGPWG", nullptr, nullptr, SW_SHOW);
-                }
+            if (ShowHeifCodecHelp(m_ctx.hWnd, ext)) {
                 PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId);
                 return;
             }
@@ -776,8 +795,10 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         for (UINT i = 0; i < frameCount; ++i) {
             ComPtr<IWICBitmapFrameDecode> frame;
             UINT frameWidth = 0, frameHeight = 0;
-            if (FAILED(decoder->GetFrame(i, &frame)) || FAILED(frame->GetSize(&frameWidth, &frameHeight)) ||
+            const HRESULT frameResult = decoder->GetFrame(i, &frame);
+            if (FAILED(frameResult) || FAILED(frame->GetSize(&frameWidth, &frameHeight)) ||
                 GetPacked32BitLayout(frameWidth, frameHeight).bytes == 0) {
+                if (FAILED(frameResult) && IsSequenceValid(mySeqId)) ShowHeifCodecHelp(m_ctx.hWnd, ext);
                 PostMessage(m_ctx.hWnd, WM_APP_IMAGE_LOAD_FAILED, 0, (LPARAM)mySeqId);
                 return;
             }

@@ -163,6 +163,10 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     DragAcceptFiles(m_ctx.hWnd, TRUE);
     UpdateTitleBarTheme(m_ctx.hWnd, m_ctx.bgColor);
 
+    // Apply the startup placement without exposing the surface before the first frame.
+    BOOL cloak = TRUE;
+    const bool cloaked = SUCCEEDED(DwmSetWindowAttribute(m_ctx.hWnd, DWMWA_CLOAK, &cloak, sizeof(cloak)));
+
     m_ctx.isInitialized = true;
 
     if (m_ctx.windowPlacement.rcNormalPosition.left != CW_USEDEFAULT) {
@@ -178,6 +182,10 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
 
     Render();
     UpdateWindow(m_ctx.hWnd);
+    if (cloaked) {
+        cloak = FALSE;
+        DwmSetWindowAttribute(m_ctx.hWnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    }
 
     if (lpCmdLine && *lpCmdLine) {
         std::wstring filePath(lpCmdLine);
