@@ -324,6 +324,7 @@ struct AppContext {
     bool preserveZoomBetweenImages = false;
     bool wrapAroundNavigation = true;
     bool wheelNavigatesImages = false;
+    bool showResizePercentage = false;
     FILETIME lastWriteTime = { 0 };
     bool preserveView = false;
     WORD hotkeys[Act_Count]{};
@@ -489,7 +490,7 @@ private:
 
     HRESULT EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
     ComPtr<IWICBitmapSource> GetSaveSource(const WICRect* crop = nullptr);
-    void SaveImageWithResize(const std::wstring& filePath, const GUID& containerFormat, UINT newWidth, UINT newHeight);
+    bool SaveImageWithResize(const std::wstring& filePath, const GUID& containerFormat, UINT newWidth, UINT newHeight);
     ComPtr<IWICBitmapSource> ApplyTransform(ComPtr<IWICBitmapSource> source);
 
     // IO Helpers

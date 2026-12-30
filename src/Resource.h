@@ -62,9 +62,18 @@
 #define IDM_TOGGLE_ZOOM             1087
 
 #define IDD_RESIZE_DIALOG           201
+#define IDD_RESIZE_PERCENT_DIALOG   206
 #define IDC_EDIT_WIDTH              2001
 #define IDC_EDIT_HEIGHT             2002
 #define IDC_CHECK_ASPECT            2003
+#define IDC_EDIT_RESIZE_PERCENT     2042
+#define IDC_SPIN_RESIZE_PERCENT     2043
+#define IDC_RESIZE_PRESET_1         2044
+#define IDC_RESIZE_PRESET_2         2045
+#define IDC_RESIZE_PRESET_3         2046
+#define IDC_RESIZE_PRESET_4         2047
+#define IDC_CHECK_RESIZE_PERCENTAGE 2048
+#define IDC_STATIC_RESIZE_PERCENT   2049
 
 #define IDD_PREFERENCES_DIALOG      202
 #define IDC_RADIO_BG_GREY           2004

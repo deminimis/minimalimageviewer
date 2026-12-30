@@ -1,4 +1,6 @@
 #include "viewer.h"
+#include <commctrl.h>
+#include <cwchar>
 #include <objidl.h>
 #include <filesystem>
 #include <format>
@@ -434,7 +436,7 @@ void ViewerApp::SaveImage() {
         });
 }
 
-void ViewerApp::SaveImageWithResize(const std::wstring& filePath, const GUID& containerFormat, UINT newWidth, UINT newHeight) {
+bool ViewerApp::SaveImageWithResize(const std::wstring& filePath, const GUID& containerFormat, UINT newWidth, UINT newHeight) {
     ComPtr<IWICBitmapSource> source;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
@@ -446,7 +448,7 @@ void ViewerApp::SaveImageWithResize(const std::wstring& filePath, const GUID& co
         }
         else {
             MessageBoxW(m_ctx.hWnd, L"Could not get image source to resize.", L"Resize Error", MB_ICONERROR);
-            return;
+            return false;
         }
     }
 
@@ -459,23 +461,25 @@ void ViewerApp::SaveImageWithResize(const std::wstring& filePath, const GUID& co
         }
         else {
             MessageBoxW(m_ctx.hWnd, L"Failed to initialize image scaler.", L"Resize Error", MB_ICONERROR);
-            return;
+            return false;
         }
     }
     else {
         MessageBoxW(m_ctx.hWnd, L"Failed to create image scaler.", L"Resize Error", MB_ICONERROR);
-        return;
+        return false;
     }
 
     HRESULT hr = EncodeAndSaveImage(source, filePath, containerFormat);
 
     if (SUCCEEDED(hr)) {
         LoadImageFromFile(filePath.c_str());
+        return true;
     }
-    else {
-        MessageBoxW(m_ctx.hWnd, L"Failed to save resized image.", L"Resize Error", MB_ICONERROR);
-    }
+    MessageBoxW(m_ctx.hWnd, L"Failed to save resized image.", L"Resize Error", MB_ICONERROR);
+    return false;
 }
+
+static constexpr UINT MaxResizePercentage = 10000;
 
 struct ResizeDialogParams {
     UINT origWidth;
@@ -483,29 +487,134 @@ struct ResizeDialogParams {
     UINT newWidth;
     UINT newHeight;
     bool isUpdating;
+    UINT percentages[5];
+    UINT percentage;
+    bool invalidPercentage;
+    std::wstring title;
 };
+
+static void AddResizePercentage(UINT (&values)[5], UINT value) {
+    if (value == 0 || value > MaxResizePercentage) return;
+    for (UINT& slot : values) {
+        if (slot == value) return;
+        if (slot == 0) {
+            slot = value;
+            return;
+        }
+    }
+}
+
+static UINT ParseResizePercentage(const wchar_t*& text) {
+    UINT value = 0;
+    while (*text >= L'0' && *text <= L'9') {
+        if (value <= MaxResizePercentage) value = value * 10 + (*text - L'0');
+        ++text;
+    }
+    return value <= MaxResizePercentage ? value : 0;
+}
+
+static void ReadResizePercentages(const wchar_t* path, const wchar_t* key, UINT (&values)[5]) {
+    wchar_t list[128];
+    GetPrivateProfileStringW(L"Resize", key, L"", list, ARRAYSIZE(list), path);
+    const wchar_t* item = list;
+    while (*item && !values[4]) {
+        const wchar_t* end = item + wcsspn(item, L" \t");
+        const UINT value = ParseResizePercentage(end);
+        end += wcsspn(end, L" \t");
+        if (*end == L',' || !*end) AddResizePercentage(values, value);
+        item = wcschr(item, L',');
+        if (!item) break;
+        ++item;
+    }
+}
+
+static void RememberResizePercentage(const wchar_t* path, UINT percentage) {
+    UINT values[5] = { percentage };
+    ReadResizePercentages(path, L"RecentPercentages", values);
+    std::wstring list = std::to_wstring(values[0]);
+    for (UINT i = 1; i < ARRAYSIZE(values) && values[i]; ++i) {
+        list.append(L",").append(std::to_wstring(values[i]));
+    }
+    WritePrivateProfileStringW(L"Resize", L"RecentPercentages", list.c_str(), path);
+}
+
+static UINT ReadResizePercentage(HWND dialog) {
+    wchar_t text[16];
+    const UINT length = GetDlgItemTextW(dialog, IDC_EDIT_RESIZE_PERCENT, text, ARRAYSIZE(text));
+    if (length == ARRAYSIZE(text) - 1) return 0;
+    const wchar_t* end = text;
+    const UINT value = ParseResizePercentage(end);
+    return *end ? 0 : value;
+}
+
+static void ApplyResizePercentage(HWND dialog, ResizeDialogParams& params) {
+    const UINT percentage = ReadResizePercentage(dialog);
+    const uint64_t width = (uint64_t(params.origWidth) * percentage + 50) / 100;
+    const uint64_t height = (uint64_t(params.origHeight) * percentage + 50) / 100;
+    params.invalidPercentage = !percentage || width > UINT_MAX || height > UINT_MAX;
+    params.percentage = params.invalidPercentage ? 0 : percentage;
+    if (params.invalidPercentage) return;
+
+    params.isUpdating = true;
+    SetDlgItemInt(dialog, IDC_EDIT_WIDTH, static_cast<UINT>(std::max<uint64_t>(1, width)), FALSE);
+    SetDlgItemInt(dialog, IDC_EDIT_HEIGHT, static_cast<UINT>(std::max<uint64_t>(1, height)), FALSE);
+    params.isUpdating = false;
+}
 
 static INT_PTR CALLBACK ResizeDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam) {
     switch (message) {
     case WM_INITDIALOG: {
         ResizeDialogParams* pParams = reinterpret_cast<ResizeDialogParams*>(lParam);
-        pParams->isUpdating = false;
+        pParams->isUpdating = true;
         SetWindowLongPtr(hDlg, GWLP_USERDATA, (LONG_PTR)pParams);
         SetDlgItemInt(hDlg, IDC_EDIT_WIDTH, pParams->origWidth, FALSE);
         SetDlgItemInt(hDlg, IDC_EDIT_HEIGHT, pParams->origHeight, FALSE);
         CheckDlgButton(hDlg, IDC_CHECK_ASPECT, BST_CHECKED);
+        if (pParams->percentages[0]) {
+            SetWindowTextW(hDlg, pParams->title.c_str());
+            SetDlgItemTextW(hDlg, IDC_STATIC_RESIZE_PERCENT, Tr(StrId::ResizePercentage));
+            SendDlgItemMessageW(hDlg, IDC_SPIN_RESIZE_PERCENT, UDM_SETRANGE32, -1, 1);
+            SetDlgItemInt(hDlg, IDC_EDIT_RESIZE_PERCENT, pParams->percentages[0], FALSE);
+            for (UINT i = 1; i < ARRAYSIZE(pParams->percentages); ++i) {
+                const auto label = std::to_wstring(pParams->percentages[i]) + L'%';
+                SetDlgItemTextW(hDlg, IDC_RESIZE_PRESET_1 + i - 1, label.c_str());
+            }
+            ApplyResizePercentage(hDlg, *pParams);
+        }
+        pParams->isUpdating = false;
         return (INT_PTR)TRUE;
     }
+    case WM_NOTIFY:
+        if (wParam == IDC_SPIN_RESIZE_PERCENT &&
+            reinterpret_cast<const NMHDR*>(lParam)->code == UDN_DELTAPOS) {
+            auto* params = reinterpret_cast<ResizeDialogParams*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
+            const auto* step = reinterpret_cast<const NMUPDOWN*>(lParam);
+            const UINT current = ReadResizePercentage(hDlg);
+            const int base = static_cast<int>(current ? current : params->percentages[0]);
+            SetDlgItemInt(hDlg, IDC_EDIT_RESIZE_PERCENT,
+                std::clamp(base + step->iDelta, 1, static_cast<int>(MaxResizePercentage)), FALSE);
+            SetWindowLongPtr(hDlg, DWLP_MSGRESULT, TRUE);
+            return (INT_PTR)TRUE;
+        }
+        break;
     case WM_COMMAND:
         if (HIWORD(wParam) == EN_CHANGE) {
             ResizeDialogParams* pParams = reinterpret_cast<ResizeDialogParams*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
             if (!pParams || pParams->isUpdating) return (INT_PTR)FALSE;
-            if (!IsDlgButtonChecked(hDlg, IDC_CHECK_ASPECT)) return (INT_PTR)FALSE;
-
+            const int id = LOWORD(wParam);
+            if (id == IDC_EDIT_RESIZE_PERCENT) {
+                ApplyResizePercentage(hDlg, *pParams);
+                return (INT_PTR)TRUE;
+            }
+            if (id != IDC_EDIT_WIDTH && id != IDC_EDIT_HEIGHT) return (INT_PTR)FALSE;
             pParams->isUpdating = true;
-            if (pParams->origWidth > 0 && pParams->origHeight > 0) {
+            if (pParams->percentages[0]) {
+                SetDlgItemTextW(hDlg, IDC_EDIT_RESIZE_PERCENT, L"");
+                pParams->percentage = 0;
+                pParams->invalidPercentage = false;
+            }
+            if (IsDlgButtonChecked(hDlg, IDC_CHECK_ASPECT) && pParams->origWidth > 0 && pParams->origHeight > 0) {
                 double aspect = static_cast<double>(pParams->origHeight) / pParams->origWidth;
-                int id = LOWORD(wParam);
                 BOOL success = FALSE;
                 UINT val = GetDlgItemInt(hDlg, id, &success, FALSE);
                 if (success) {
@@ -524,9 +633,24 @@ static INT_PTR CALLBACK ResizeDialogProc(HWND hDlg, UINT message, WPARAM wParam,
         }
 
         switch (LOWORD(wParam)) {
+        case IDC_RESIZE_PRESET_1:
+        case IDC_RESIZE_PRESET_2:
+        case IDC_RESIZE_PRESET_3:
+        case IDC_RESIZE_PRESET_4: {
+            auto* params = reinterpret_cast<ResizeDialogParams*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
+            SetDlgItemInt(hDlg, IDC_EDIT_RESIZE_PERCENT,
+                params->percentages[1 + LOWORD(wParam) - IDC_RESIZE_PRESET_1], FALSE);
+            return (INT_PTR)TRUE;
+        }
         case IDOK: {
             ResizeDialogParams* pParams = reinterpret_cast<ResizeDialogParams*>(GetWindowLongPtr(hDlg, GWLP_USERDATA));
             if (pParams) {
+                if (pParams->invalidPercentage) {
+                    MessageBoxW(hDlg, L"Enter a percentage from 1 to 10000 that fits the image dimensions.",
+                        L"Invalid Input", MB_ICONERROR);
+                    SetFocus(GetDlgItem(hDlg, IDC_EDIT_RESIZE_PERCENT));
+                    return (INT_PTR)TRUE;
+                }
                 BOOL successW, successH;
                 pParams->newWidth = GetDlgItemInt(hDlg, IDC_EDIT_WIDTH, &successW, FALSE);
                 pParams->newHeight = GetDlgItemInt(hDlg, IDC_EDIT_HEIGHT, &successH, FALSE);
@@ -548,6 +672,21 @@ static INT_PTR CALLBACK ResizeDialogProc(HWND hDlg, UINT message, WPARAM wParam,
     return (INT_PTR)FALSE;
 }
 
+static std::wstring ResizeSourceTitle(UINT width, UINT height, const std::wstring& path) {
+    std::wstring title = std::to_wstring(width) + L" \u00d7 " + std::to_wstring(height);
+    WIN32_FILE_ATTRIBUTE_DATA attributes{};
+    if (!path.empty() && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes)) {
+        LARGE_INTEGER bytes;
+        bytes.HighPart = attributes.nFileSizeHigh;
+        bytes.LowPart = attributes.nFileSizeLow;
+        wchar_t size[32];
+        if (StrFormatByteSizeW(bytes.QuadPart, size, ARRAYSIZE(size))) title.append(L" | ").append(size);
+    }
+    const wchar_t* extension = PathFindExtensionW(path.c_str());
+    if (*extension && extension[1]) title.append(L" | ").append(extension + 1);
+    return title;
+}
+
 void ViewerApp::ResizeImageAction() {
     ResizeDialogParams params = {};
     if (!GetCurrentImageSize(&params.origWidth, &params.origHeight)) {
@@ -557,7 +696,22 @@ void ViewerApp::ResizeImageAction() {
     params.newWidth = params.origWidth;
     params.newHeight = params.origHeight;
 
-    if (DialogBoxParam(m_ctx.hInst, MAKEINTRESOURCE(IDD_RESIZE_DIALOG), m_ctx.hWnd, ResizeDialogProc, (LPARAM)&params) == IDOK) {
+    int dialogId = IDD_RESIZE_DIALOG;
+    const INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_UPDOWN_CLASS };
+    if (m_ctx.showResizePercentage && InitCommonControlsEx(&controls)) {
+        dialogId = IDD_RESIZE_PERCENT_DIALOG;
+        const wchar_t* settings = m_ctx.settingsPath.c_str();
+        ReadResizePercentages(settings, L"RecentPercentages", params.percentages);
+        if (!params.percentages[0]) params.percentages[0] = 100;
+        ReadResizePercentages(settings, L"Presets", params.percentages);
+        for (UINT preset : { 25u, 50u, 75u, 150u, 100u }) AddResizePercentage(params.percentages, preset);
+        const auto& path = m_ctx.currentImageIndex >= 0 &&
+            m_ctx.currentImageIndex < static_cast<int>(m_ctx.imageFiles.size())
+            ? m_ctx.imageFiles[m_ctx.currentImageIndex] : m_ctx.currentFilePathOverride;
+        params.title = ResizeSourceTitle(params.origWidth, params.origHeight, path);
+    }
+
+    if (DialogBoxParam(m_ctx.hInst, MAKEINTRESOURCE(dialogId), m_ctx.hWnd, ResizeDialogProc, (LPARAM)&params) == IDOK) {
 
         wchar_t szFile[MAX_PATH] = L"Untitled.png";
         const wchar_t* filter = L"PNG File (*.png)\0*.png\0JPEG File (*.jpg)\0*.jpg\0BMP File (*.bmp)\0*.bmp\0All Files (*.*)\0*.*\0";
@@ -608,7 +762,9 @@ void ViewerApp::ResizeImageAction() {
                 if (_wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0) containerFormat = GUID_ContainerFormatJpeg;
                 else if (_wcsicmp(ext, L".bmp") == 0) containerFormat = GUID_ContainerFormatBmp;
             }
-            SaveImageWithResize(ofn.lpstrFile, containerFormat, params.newWidth, params.newHeight);
+            if (SaveImageWithResize(ofn.lpstrFile, containerFormat, params.newWidth, params.newHeight) && params.percentage) {
+                RememberResizePercentage(m_ctx.settingsPath.c_str(), params.percentage);
+            }
         }
     }
 }

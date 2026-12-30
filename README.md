@@ -190,6 +190,8 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
   - Custom dimensions
   - Aspect ratio lock
   - High-quality scaling (Fant)
+  - Enable **Show percentage in Resize Image** in Preferences for a percentage spinner, recent percentages, and source file details. The dialog starts at the last successfully saved percentage, or 100% on first use.
+  - To supply your own presets, add `Presets=25,50,75,200` under `[Resize]` in `MIV-settings.ini`. Recent percentages appear first and presets fill the remaining buttons.
 
 - **Transformations**
   - Rotate (90° increments)

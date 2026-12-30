@@ -173,6 +173,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     m_ctx.preserveZoomBetweenImages = getInt(L"Settings", L"PreserveZoomBetweenImages", 0) == 1;
     m_ctx.wrapAroundNavigation = getInt(L"Settings", L"WrapAround", 1) == 1;
     m_ctx.wheelNavigatesImages = getInt(L"Settings", L"WheelNavigatesImages", 0) == 1;
+    m_ctx.showResizePercentage = getInt(L"Settings", L"ShowResizePercentage", 0) == 1;
     m_ctx.isAutoRefresh = getInt(L"Settings", L"AutoRefresh", 0) == 1;
     m_ctx.slideshowIntervalSeconds = getInt(L"Settings", L"SlideshowInterval", 3);
 
@@ -235,6 +236,7 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
     writeInt(L"Settings", L"PreserveZoomBetweenImages", m_ctx.preserveZoomBetweenImages ? 1 : 0);
     writeInt(L"Settings", L"WrapAround", m_ctx.wrapAroundNavigation ? 1 : 0);
     writeInt(L"Settings", L"WheelNavigatesImages", m_ctx.wheelNavigatesImages ? 1 : 0);
+    writeInt(L"Settings", L"ShowResizePercentage", m_ctx.showResizePercentage ? 1 : 0);
     writeInt(L"Settings", L"AutoRefresh", m_ctx.isAutoRefresh ? 1 : 0);
     writeInt(L"Settings", L"SlideshowInterval", m_ctx.slideshowIntervalSeconds);
 

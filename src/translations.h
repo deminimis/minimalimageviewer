@@ -80,6 +80,8 @@ enum class StrId {
     Ok,
     Cancel,
     PreserveZoomBetweenImages,
+    ShowResizePercentage,
+    ResizePercentage,
 
     Count
 };
@@ -186,7 +188,9 @@ static const wchar_t* const g_translations[][15] = {
     /* AdaptiveZoom */        { L"Fit to Window (up to 100%)", L"Ajustar a la ventana (hasta el 100 %)", L"适应窗口（最高 100%）", L"Ajuster à la fenêtre (jusqu’à 100 %)", L"An Fenster anpassen (bis 100 %)", L"Ajustar à janela (até 100%)", L"ウィンドウに合わせる（最大100%）", L"По размеру окна (до 100%)", L"Adatta alla finestra (fino al 100%)", L"창에 맞추기 (최대 100%)", L"За розміром вікна (до 100%)", L"Vừa cửa sổ (tối đa 100%)", L"ملاءمة للنافذة (حتى 100%)", L"विंडो में फ़िट करें (100% तक)", L"Dopasuj do okna (do 100%)" },
     /* Ok */                 { L"OK", L"Aceptar", L"确定", L"OK", L"OK", L"OK", L"OK", L"ОК", L"OK", L"확인", L"ОК", L"OK", L"موافق", L"ठीक है", L"OK" },
     /* Cancel */             { L"Cancel", L"Cancelar", L"取消", L"Annuler", L"Abbrechen", L"Cancelar", L"キャンセル", L"Отмена", L"Annulla", L"취소", L"Скасувати", L"Hủy", L"إلغاء", L"रद्द करें", L"Anuluj" },
-    /* PreserveZoomBetweenImages */ { L"Preserve zoom between images", L"Conservar el zoom entre imágenes", L"切换图像时保留缩放", L"Conserver le zoom entre les images", L"Zoom beim Bildwechsel beibehalten", L"Manter o zoom entre imagens", L"画像切り替え時にズームを維持", L"Сохранять масштаб при смене изображений", L"Mantieni lo zoom tra le immagini", L"이미지 전환 시 확대/축소 유지", L"Зберігати масштаб при зміні зображень", L"Giữ mức thu phóng khi chuyển ảnh", L"الاحتفاظ بالتكبير عند تبديل الصور", L"छवियाँ बदलते समय ज़ूम बनाए रखें", L"Zachowaj powiększenie przy zmianie obrazu" }
+    /* PreserveZoomBetweenImages */ { L"Preserve zoom between images", L"Conservar el zoom entre imágenes", L"切换图像时保留缩放", L"Conserver le zoom entre les images", L"Zoom beim Bildwechsel beibehalten", L"Manter o zoom entre imagens", L"画像切り替え時にズームを維持", L"Сохранять масштаб при смене изображений", L"Mantieni lo zoom tra le immagini", L"이미지 전환 시 확대/축소 유지", L"Зберігати масштаб при зміні зображень", L"Giữ mức thu phóng khi chuyển ảnh", L"الاحتفاظ بالتكبير عند تبديل الصور", L"छवियाँ बदलते समय ज़ूम बनाए रखें", L"Zachowaj powiększenie przy zmianie obrazu" },
+    /* ShowResizePercentage */ { L"Show percentage in Resize Image", L"Mostrar porcentaje al cambiar tamaño", L"调整图像大小时显示百分比", L"Afficher le pourcentage de redimensionnement", L"Prozentfeld beim Ändern der Bildgröße anzeigen", L"Mostrar porcentagem ao redimensionar", L"画像サイズの変更時に割合を表示", L"Показывать проценты при изменении размера", L"Mostra percentuale nel ridimensionamento", L"이미지 크기 조정 시 백분율 표시", L"Показувати відсоток під час зміни розміру", L"Hiện phần trăm khi đổi kích thước", L"إظهار النسبة المئوية عند تغيير حجم الصورة", L"छवि का आकार बदलते समय प्रतिशत दिखाएँ", L"Pokaż procent przy zmianie rozmiaru" },
+    /* ResizePercentage */   { L"Percentage:", L"Porcentaje:", L"百分比：", L"Pourcentage :", L"Prozent:", L"Porcentagem:", L"割合：", L"Проценты:", L"Percentuale:", L"백분율:", L"Відсоток:", L"Phần trăm:", L"النسبة المئوية:", L"प्रतिशत:", L"Procent:" }
 };
 
 static_assert(

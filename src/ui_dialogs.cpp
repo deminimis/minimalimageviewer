@@ -89,7 +89,7 @@ static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
     const auto exStyle = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_EXSTYLE));
 
     // Match the client dimensions of IDD_PREFERENCES_DIALOG in Resource.rc.
-    RECT content{ 0, 0, 250, 415 };
+    RECT content{ 0, 0, 250, 430 };
     MapDialogRect(dialog, &content);
     RECT frame = content;
     AdjustWindowRectExForDpi(&frame, style & ~(WS_VSCROLL | WS_HSCROLL), FALSE, exStyle, dpi);
@@ -156,6 +156,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, Tr(StrId::PreserveZoomBetweenImages));
     SetDlgItemTextW(hDlg, IDC_CHECK_WRAP_AROUND, Tr(StrId::WrapAround));
     SetDlgItemTextW(hDlg, IDC_CHECK_WHEEL_NAVIGATION, Tr(StrId::WheelNavigation));
+    SetDlgItemTextW(hDlg, IDC_CHECK_RESIZE_PERCENTAGE, Tr(StrId::ShowResizePercentage));
     SetDlgItemTextW(hDlg, IDC_BTN_REGISTER_ASSOC, Tr(StrId::RegisterDefaultApp));
 
     SetDlgItemTextW(hDlg, IDC_STATIC_LANGUAGE, Tr(StrId::Language));
@@ -209,6 +210,7 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         setCheck(IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, ctx.preserveZoomBetweenImages);
         setCheck(IDC_CHECK_WRAP_AROUND, ctx.wrapAroundNavigation);
         setCheck(IDC_CHECK_WHEEL_NAVIGATION, ctx.wheelNavigatesImages);
+        setCheck(IDC_CHECK_RESIZE_PERCENTAGE, ctx.showResizePercentage);
 
         setCheck(IDC_RADIO_ZOOM_FIT, ctx.defaultZoomMode == ZoomMode::Fit);
         setCheck(IDC_RADIO_ZOOM_ACTUAL, ctx.defaultZoomMode == ZoomMode::Actual);
@@ -345,6 +347,7 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             ctx.preserveZoomBetweenImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES) == BST_CHECKED);
             ctx.wrapAroundNavigation = (IsDlgButtonChecked(hDlg, IDC_CHECK_WRAP_AROUND) == BST_CHECKED);
             ctx.wheelNavigatesImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_WHEEL_NAVIGATION) == BST_CHECKED);
+            ctx.showResizePercentage = (IsDlgButtonChecked(hDlg, IDC_CHECK_RESIZE_PERCENTAGE) == BST_CHECKED);
 
             if (IsDlgButtonChecked(hDlg, IDC_RADIO_ZOOM_FIT)) {
                 ctx.defaultZoomMode = ZoomMode::Fit;
