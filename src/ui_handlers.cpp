@@ -6,6 +6,25 @@
 
 #pragma comment(lib, "comctl32.lib")
 
+static constexpr struct {
+    const wchar_t* label;
+    SIZE ratio;
+} CropRatios[] = {
+    { nullptr, { 0, 0 } },
+    { L"1:1", { 1, 1 } },
+    { L"4:3", { 4, 3 } },
+    { L"3:4", { 3, 4 } },
+    { L"4:5", { 4, 5 } },
+    { L"5:4", { 5, 4 } },
+    { L"16:9", { 16, 9 } },
+    { L"9:16", { 9, 16 } },
+};
+
+static SIZE CropRatioInSource(SIZE ratio, int rotation) {
+    if (rotation % 180 != 0) std::swap(ratio.cx, ratio.cy);
+    return ratio;
+}
+
 void ViewerApp::StartAnimationTimer() {
     if (!m_ctx.isAnimated || m_ctx.isAnimationPaused || m_ctx.animationFrameDelays.empty() ||
         m_ctx.isLoading || IsIconic(m_ctx.hWnd)) return;
@@ -62,6 +81,33 @@ void ViewerApp::NavigateImage(int direction, bool allowWrap) {
 }
 
 void ViewerApp::HandleCommand(WORD cmd) {
+    if (cmd >= IDM_CROP_RATIO_FIRST && cmd < IDM_CROP_RATIO_FIRST + ARRAYSIZE(CropRatios)) {
+        UINT width, height;
+        if (m_ctx.isLoading || m_ctx.isSelectingCropRect || !GetCropImageSize(width, height)) return;
+        const auto ratio = CropRatioInSource(CropRatios[cmd - IDM_CROP_RATIO_FIRST].ratio, m_ctx.rotationAngle);
+        if (width < static_cast<UINT>(ratio.cx) || height < static_cast<UINT>(ratio.cy)) return;
+        if (m_ctx.isCropMode && ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy) return;
+
+        auto& rect = m_ctx.cropRect;
+        if (ratio.cx && HasCrop()) {
+            const float ratioWidth = static_cast<float>(ratio.cx);
+            const float ratioHeight = static_cast<float>(ratio.cy);
+            const float units = std::max(1.0f, std::floor(std::min(
+                (rect.right - rect.left) / ratioWidth, (rect.bottom - rect.top) / ratioHeight)));
+            const float cropWidth = units * ratioWidth;
+            const float cropHeight = units * ratioHeight;
+            const float left = std::clamp(std::round((rect.left + rect.right - cropWidth) / 2), 0.0f, width - cropWidth);
+            const float top = std::clamp(std::round((rect.top + rect.bottom - cropHeight) / 2), 0.0f, height - cropHeight);
+            rect = D2D1::RectF(left, top, left + cropWidth, top + cropHeight);
+        }
+        m_ctx.cropRatio = ratio;
+        m_ctx.cropRedoRect.reset();
+        m_ctx.isCropMode = true;
+        SetCursor(LoadCursor(nullptr, IDC_CROSS));
+        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+        return;
+    }
+
     switch (cmd) {
     case IDM_OPEN:          OpenFileAction(); break;
     case IDM_REFRESH:
@@ -135,6 +181,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
         UINT width, height;
         if (!m_ctx.isCropMode && !GetCropImageSize(width, height)) break;
         ClearCrop();
+        m_ctx.cropRatio = {};
         m_ctx.isCropMode = !m_ctx.isCropMode;
         SetCursor(LoadCursor(nullptr, m_ctx.isCropMode ? IDC_CROSS : IDC_ARROW));
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
@@ -271,7 +318,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
 
 
 
-void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
+void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     if (m_ctx.hideContextMenu) return;
     HMENU hMenu = CreatePopupMenu();
 
@@ -281,6 +328,37 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
         if (!hk.empty()) label += L"\t" + hk;
         AppendMenuW(menu, flags, id, label.c_str());
         };
+
+    auto addCropRatios = [&](HMENU menu) {
+        UINT width, height;
+        const bool canCrop = !m_ctx.isLoading && !m_ctx.isSelectingCropRect && GetCropImageSize(width, height);
+        for (UINT i = 0; i < ARRAYSIZE(CropRatios); ++i) {
+            const auto& preset = CropRatios[i];
+            const auto ratio = CropRatioInSource(preset.ratio, m_ctx.rotationAngle);
+            const bool enabled = canCrop && width >= static_cast<UINT>(ratio.cx) && height >= static_cast<UINT>(ratio.cy);
+            const bool selected = m_ctx.isCropMode
+                ? ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy
+                : i == 0;
+            AppendMenuW(menu, MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (selected ? MF_CHECKED : MF_UNCHECKED),
+                IDM_CROP_RATIO_FIRST + i, preset.label ? preset.label : Tr(StrId::CropFreeform));
+        }
+    };
+
+    auto showMenu = [&] {
+        const int cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hWnd, nullptr);
+        DestroyMenu(hMenu);
+        if (cmd > 0) HandleCommand(static_cast<WORD>(cmd));
+    };
+
+    if (cropMenu) {
+        addCropRatios(hMenu);
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+        addAction(hMenu, IDM_SAVE_AS, Act_SaveAs, Tr(StrId::SaveAs),
+            HasCrop() && !m_ctx.isSelectingCropRect ? MF_STRING : MF_STRING | MF_GRAYED);
+        addAction(hMenu, IDM_CROP, Act_Crop, Tr(StrId::ExitCrop));
+        showMenu();
+        return;
+    }
 
     addAction(hMenu, IDM_OPEN, Act_Open, Tr(StrId::OpenImage));
     addAction(hMenu, IDM_REFRESH, Act_Refresh, Tr(StrId::Refresh));
@@ -311,6 +389,9 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
     addAction(hEditMenu, IDM_ROTATE_CCW, Act_RotateCCW, Tr(StrId::RotateCCW));
     addAction(hEditMenu, IDM_FLIP, Act_Flip, Tr(StrId::Flip));
     addAction(hEditMenu, IDM_CROP, Act_Crop, Tr(StrId::Crop));
+    HMENU hCropRatioMenu = CreatePopupMenu();
+    addCropRatios(hCropRatioMenu);
+    AppendMenuW(hEditMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hCropRatioMenu), Tr(StrId::CropAspectRatio));
     addAction(hEditMenu, IDM_RESIZE, Act_Resize, Tr(StrId::ResizeImage));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hEditMenu, Tr(StrId::Edit));
 
@@ -366,12 +447,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
         CheckMenuItem(hMenu, IDM_SLIDESHOW, MF_BYCOMMAND | MF_CHECKED);
     }
 
-    int cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hWnd, nullptr);
-    DestroyMenu(hMenu);
-
-    if (cmd > 0) {
-        HandleCommand(static_cast<WORD>(cmd));
-    }
+    showMenu();
 }
 
 
@@ -592,13 +668,13 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             break;
         }
 
-        if (m_ctx.isCropMode) {
+        if (m_ctx.isCropMode && (m_ctx.hideContextMenu || m_ctx.isSelectingCropRect)) {
             HandleCommand(IDM_CROP);
             break;
         }
-        POINT pt = { LOWORD(lParam), HIWORD(lParam) };
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         ClientToScreen(hWnd, &pt);
-        OnContextMenu(hWnd, pt);
+        OnContextMenu(hWnd, pt, m_ctx.isCropMode);
         break;
     }
     case WM_DROPFILES:

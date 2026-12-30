@@ -316,6 +316,7 @@ struct AppContext {
     wil::unique_hbrush darkBrush;
     bool isCropMode = false;
     bool isSelectingCropRect = false;
+    SIZE cropRatio = {}; // Ratio in source image coordinates, or zero for freeform.
     D2D1_RECT_F cropRect = {};
     std::optional<D2D1_RECT_F> cropRedoRect;
     D2D1_POINT_2F cropAnchor = {};
@@ -473,7 +474,7 @@ private:
     void HandleCommand(WORD cmd);
     void NavigateImage(int direction, bool allowWrap);
     void UpdateAcceleratorTable();
-    void OnContextMenu(HWND hWnd, POINT pt);
+    void OnContextMenu(HWND hWnd, POINT pt, bool cropMenu = false);
 
     // Drawing Helpers
     void DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomInset);

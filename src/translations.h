@@ -83,6 +83,9 @@ enum class StrId {
     PreserveZoomBetweenImages,
     ShowResizePercentage,
     ResizePercentage,
+    CropAspectRatio,
+    CropFreeform,
+    ExitCrop,
 
     Count
 };
@@ -192,7 +195,10 @@ static const wchar_t* const g_translations[][15] = {
     /* Cancel */             { L"Cancel", L"Cancelar", L"取消", L"Annuler", L"Abbrechen", L"Cancelar", L"キャンセル", L"Отмена", L"Annulla", L"취소", L"Скасувати", L"Hủy", L"إلغاء", L"रद्द करें", L"Anuluj" },
     /* PreserveZoomBetweenImages */ { L"Preserve zoom between images", L"Conservar el zoom entre imágenes", L"切换图像时保留缩放", L"Conserver le zoom entre les images", L"Zoom beim Bildwechsel beibehalten", L"Manter o zoom entre imagens", L"画像切り替え時にズームを維持", L"Сохранять масштаб при смене изображений", L"Mantieni lo zoom tra le immagini", L"이미지 전환 시 확대/축소 유지", L"Зберігати масштаб при зміні зображень", L"Giữ mức thu phóng khi chuyển ảnh", L"الاحتفاظ بالتكبير عند تبديل الصور", L"छवियाँ बदलते समय ज़ूम बनाए रखें", L"Zachowaj powiększenie przy zmianie obrazu" },
     /* ShowResizePercentage */ { L"Show percentage in Resize Image", L"Mostrar porcentaje al cambiar tamaño", L"调整图像大小时显示百分比", L"Afficher le pourcentage de redimensionnement", L"Prozentfeld beim Ändern der Bildgröße anzeigen", L"Mostrar porcentagem ao redimensionar", L"画像サイズの変更時に割合を表示", L"Показывать проценты при изменении размера", L"Mostra percentuale nel ridimensionamento", L"이미지 크기 조정 시 백분율 표시", L"Показувати відсоток під час зміни розміру", L"Hiện phần trăm khi đổi kích thước", L"إظهار النسبة المئوية عند تغيير حجم الصورة", L"छवि का आकार बदलते समय प्रतिशत दिखाएँ", L"Pokaż procent przy zmianie rozmiaru" },
-    /* ResizePercentage */   { L"Percentage:", L"Porcentaje:", L"百分比：", L"Pourcentage :", L"Prozent:", L"Porcentagem:", L"割合：", L"Проценты:", L"Percentuale:", L"백분율:", L"Відсоток:", L"Phần trăm:", L"النسبة المئوية:", L"प्रतिशत:", L"Procent:" }
+    /* ResizePercentage */   { L"Percentage:", L"Porcentaje:", L"百分比：", L"Pourcentage :", L"Prozent:", L"Porcentagem:", L"割合：", L"Проценты:", L"Percentuale:", L"백분율:", L"Відсоток:", L"Phần trăm:", L"النسبة المئوية:", L"प्रतिशत:", L"Procent:" },
+    /* CropAspectRatio */     { L"Crop Aspect Ratio", L"Proporción de recorte", L"裁剪宽高比", L"Rapport de recadrage", L"Seitenverhältnis beim Zuschneiden", L"Proporção de recorte", L"トリミングの縦横比", L"Пропорции обрезки", L"Proporzioni di ritaglio", L"자르기 화면 비율", L"Пропорції кадрування", L"Tỷ lệ cắt ảnh", L"نسبة أبعاد القص", L"क्रॉप का पक्षानुपात", L"Proporcje kadrowania" },
+    /* CropFreeform */        { L"Freeform", L"Libre", L"自由裁剪", L"Libre", L"Frei", L"Livre", L"自由", L"Свободная обрезка", L"Libero", L"자유", L"Довільні", L"Tự do", L"حر", L"मुक्त रूप", L"Dowolne" },
+    /* ExitCrop */            { L"Exit Crop Mode", L"Salir del modo de recorte", L"退出裁剪模式", L"Quitter le mode recadrage", L"Zuschneidemodus beenden", L"Sair do modo de recorte", L"トリミングモードを終了", L"Выйти из режима обрезки", L"Esci dalla modalità ritaglio", L"자르기 모드 종료", L"Вийти з режиму кадрування", L"Thoát chế độ cắt ảnh", L"الخروج من وضع القص", L"क्रॉप मोड से बाहर निकलें", L"Wyjdź z trybu kadrowania" }
 };
 
 static_assert(

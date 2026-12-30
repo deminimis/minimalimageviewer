@@ -793,10 +793,27 @@ void ViewerApp::UpdateCropDrag(POINT pt) {
     auto point = inverse.TransformPoint(D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y)));
     point.x += m_ctx.cropDragOffset.x;
     point.y += m_ctx.cropDragOffset.y;
-    point = ClampCropPoint(point, width, height);
+    const auto& anchor = m_ctx.cropAnchor;
+    if (m_ctx.cropRatio.cx) {
+        const double dx = point.x - anchor.x;
+        const double dy = point.y - anchor.y;
+        const double ratioWidth = m_ctx.cropRatio.cx;
+        const double ratioHeight = m_ctx.cropRatio.cy;
+        const double availableWidth = dx < 0 ? anchor.x : static_cast<double>(width) - anchor.x;
+        const double availableHeight = dy < 0 ? anchor.y : static_cast<double>(height) - anchor.y;
+        const double maxUnits = std::floor(std::min(availableWidth / ratioWidth, availableHeight / ratioHeight));
+        // Project the pointer onto the ratio diagonal and snap to whole ratio units.
+        const double units = std::min(maxUnits, std::round(
+            (std::abs(dx) * ratioWidth + std::abs(dy) * ratioHeight) /
+            (ratioWidth * ratioWidth + ratioHeight * ratioHeight)));
+        point.x = static_cast<float>(anchor.x + std::copysign(units * ratioWidth, dx));
+        point.y = static_cast<float>(anchor.y + std::copysign(units * ratioHeight, dy));
+    }
+    else {
+        point = ClampCropPoint(point, width, height);
+    }
     m_ctx.cropPointer = pt;
     m_ctx.cropDragPoint = point;
-    const auto& anchor = m_ctx.cropAnchor;
     m_ctx.cropRect = D2D1::RectF(std::min(anchor.x, point.x), std::min(anchor.y, point.y),
         std::max(anchor.x, point.x), std::max(anchor.y, point.y));
 }

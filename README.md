@@ -179,12 +179,13 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
     - Extremely light 20 kb colorpicker: [minimal color picker](https://github.com/deminimis/MinimalColorPicker)
 
 - **Crop Tool**
-  - `C` → Enable crop
-  - Drag to select an area, or drag a corner handle to resize it. A magnifier shows the active corner during the drag.
+  - Press `C` for freeform cropping, or choose a preset under **Edit → Crop Aspect Ratio**. Right-click in crop mode to switch between **Freeform**, **1:1**, **4:3**, **3:4**, **4:5**, **5:4**, **16:9**, and **9:16**.
+  - Changing to a fixed ratio fits it to the center of the current selection.
+  - Drag to select an area, or drag a corner handle to resize it at the selected ratio. A magnifier shows the active corner during the drag.
   - Scroll to zoom and Shift-drag to pan while the selection follows the image.
   - `Ctrl+Shift+S` → Export a copy beside the source image and keep the source and selection open.
   - `Ctrl+Z` → Clear the selection. `Ctrl+Shift+Z` → Restore it. `Esc` or `C` exits crop mode.
-  - Full-resolution export uses the same Windows codecs as Deep Zoom. Large images loaded through built-in fallback decoders export at preview resolution.
+  - Full-resolution export uses the same Windows codecs as Deep Zoom. Large images loaded through built-in fallback decoders export at preview resolution. A fixed-ratio selection must contain enough preview pixels to fit that ratio.
 
 - **Resize Tool**
   - Custom dimensions

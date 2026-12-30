@@ -126,6 +126,17 @@ ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource(const WICRect* crop) {
                 static_cast<INT>(std::ceil((crop->X + crop->Width) * scaleX))) - region.X;
             region.Height = std::min(static_cast<INT>(height),
                 static_cast<INT>(std::ceil((crop->Y + crop->Height) * scaleY))) - region.Y;
+            if (m_ctx.cropRatio.cx) {
+                // Preview scaling and rounding can change the selected ratio.
+                const INT units = std::min(region.Width / m_ctx.cropRatio.cx, region.Height / m_ctx.cropRatio.cy);
+                if (units < 1) return nullptr;
+                const INT cropWidth = units * m_ctx.cropRatio.cx;
+                const INT cropHeight = units * m_ctx.cropRatio.cy;
+                region.X += (region.Width - cropWidth) / 2;
+                region.Y += (region.Height - cropHeight) / 2;
+                region.Width = cropWidth;
+                region.Height = cropHeight;
+            }
         }
         ComPtr<IWICBitmapClipper> clipper;
         if (FAILED(m_ctx.wicFactory->CreateBitmapClipper(&clipper)) || FAILED(clipper->Initialize(source.Get(), &region))) {

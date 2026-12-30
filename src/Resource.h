@@ -61,6 +61,7 @@
 #define IDM_READING_STEP_80         1086
 #define IDM_TOGGLE_ZOOM             1087
 #define IDM_REDO                    1088
+#define IDM_CROP_RATIO_FIRST        1090 // 1090-1097 reserved for crop ratios
 
 #define IDD_RESIZE_DIALOG           201
 #define IDD_RESIZE_PERCENT_DIALOG   206
