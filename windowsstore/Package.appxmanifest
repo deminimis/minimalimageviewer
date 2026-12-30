@@ -68,6 +68,21 @@
 						<uap:FileType>.hdr</uap:FileType>
 						<uap:FileType>.tiff</uap:FileType>
 						<uap:FileType>.tif</uap:FileType>
+						<uap:FileType>.cr2</uap:FileType>
+						<uap:FileType>.cr3</uap:FileType>
+						<uap:FileType>.crw</uap:FileType>
+						<uap:FileType>.nef</uap:FileType>
+						<uap:FileType>.nrw</uap:FileType>
+						<uap:FileType>.dng</uap:FileType>
+						<uap:FileType>.arw</uap:FileType>
+						<uap:FileType>.sr2</uap:FileType>
+						<uap:FileType>.srf</uap:FileType>
+						<uap:FileType>.orf</uap:FileType>
+						<uap:FileType>.rw2</uap:FileType>
+						<uap:FileType>.raf</uap:FileType>
+						<uap:FileType>.pef</uap:FileType>
+						<uap:FileType>.srw</uap:FileType>
+						<uap:FileType>.rwl</uap:FileType>
 					</uap:SupportedFileTypes>
 				</uap:FileTypeAssociation>
 			</uap:Extension>

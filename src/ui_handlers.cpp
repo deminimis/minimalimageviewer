@@ -488,13 +488,15 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             L"Save Error", MB_OK | MB_ICONERROR);
         break;
     case WM_APP_IMAGE_LOAD_FAILED:
-        if (lParam != 0) {
-            if (m_ctx.loadSequenceId == (int)lParam) {
-                FinalizeImageLoad(false, -1);
+        if (lParam != 0 && m_ctx.loadSequenceId != static_cast<int>(lParam)) break;
+        FinalizeImageLoad(false, -1);
+        if (lParam != 0 && PathMatchSpecW(m_ctx.loadingFilePath.c_str(), CAMERA_RAW_FILE_PATTERNS)) {
+            if (MessageBoxW(hWnd,
+                L"Could not open this camera RAW file. Try installing or updating Microsoft's Raw Image Extension. "
+                L"Support depends on the camera model and RAW settings.\n\nOpen Raw Image Extension in the Microsoft Store?",
+                L"RAW Image Codec Help", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+                ShellExecuteW(nullptr, L"open", L"ms-windows-store://pdp/?ProductId=9NCTDW2W1BH8", nullptr, nullptr, SW_SHOW);
             }
-        }
-        else {
-            FinalizeImageLoad(false, -1);
         }
         break;
 

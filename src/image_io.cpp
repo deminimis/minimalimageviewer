@@ -155,7 +155,7 @@ static bool ValidateSvg(const FastByteBuffer& data) {
 static bool IsImageFile(const wchar_t* filePath) {
     return PathMatchSpecW(filePath,
         L"*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tiff;*.tif;*.ico;*.webp;*.heic;*.heif;*.avif;"
-        L"*.cr2;*.cr3;*.nef;*.dng;*.arw;*.orf;*.rw2;"
+        CAMERA_RAW_FILE_PATTERNS L";"
         L"*.svg;*.qoi;*.hdr;"
         L"*.tga;*.psd;*.ppm;*.pgm;*.pbm;*.pnm;*.pic") == TRUE;
 }

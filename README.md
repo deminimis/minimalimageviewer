@@ -86,7 +86,7 @@ Supports a wide range of formats using WIC + custom decoders:
 
 - **Standard**: JPEG, PNG, BMP, GIF, TIFF, ICO
 - **Windows codec support**: WebP, HEIF, HEIC, AVIF. See [optional Windows codecs](#optional-windows-codecs) if a file won't open.
-- **RAW (Camera)**: CR2, CR3, NEF, DNG, ARW, ORF, RW2 *(via codecs)*  
+- **RAW (Camera)**: CR2, CR3, CRW, NEF, NRW, DNG, ARW, SR2, SRF, ORF, RW2, RAF, PEF, SRW, RWL *(via Windows codecs)*
 - **Advanced Formats**:
   - **SVG (Vector rendering, GPU-accelerated)**
   - **HDR (.hdr Radiance with tone mapping from [nothings](https://github.com/nothings/stb))**
@@ -102,6 +102,7 @@ Both the portable and Microsoft Store versions of MIV use codecs installed in Wi
 | `.webp` | [WebP Image Extension](https://apps.microsoft.com/detail/9PG2DK419DRG) |
 | `.heic` or `.heif` | [HEIF Image Extensions](https://apps.microsoft.com/detail/9PMMSR1CGPWG). For HEVC-compressed images, also check [HEVC Video Extensions](https://apps.microsoft.com/detail/9NMZLZ57R3T7), which may be a paid download. |
 | `.avif` | [HEIF Image Extensions](https://apps.microsoft.com/detail/9PMMSR1CGPWG) and [AV1 Video Extension](https://apps.microsoft.com/detail/9MVZQVXJBQ9V) if your Windows setup needs it. |
+| Camera RAW | Install or update [Raw Image Extension](https://apps.microsoft.com/detail/9NCTDW2W1BH8). Support depends on the camera model and RAW settings, even for files that share an extension. |
 
 To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S` (**Save As**), choose **PNG**, and give the copy a filename. `Ctrl+S` (**Save**) also opens a dialog to choose where to save the copy. PNG keeps transparency and leaves the source image intact. MIV asks before replacing an existing file.
 

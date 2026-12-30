@@ -25,7 +25,8 @@ void ViewerApp::OpenFileAction() {
     wchar_t szFile[MAX_PATH] = { 0 };
     OPENFILENAMEW ofn = { sizeof(OPENFILENAMEW) };
     ofn.hwndOwner = m_ctx.hWnd;
-    ofn.lpstrFilter = L"All Image Files\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tiff;*.tif;*.ico;*.webp;*.heic;*.heif;*.avif;*.cr2;*.cr3;*.nef;*.dng;*.arw;*.orf;*.rw2;*.svg;*.qoi;*.hdr\0HDR Files (*.hdr)\0*.hdr\0SVG Files (*.svg)\0*.svg\0QOI Files (*.qoi)\0*.qoi\0PNG Files (*.png)\0*.png\0JPEG Files (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0WebP Files (*.webp)\0*.webp\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"All Image Files\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tiff;*.tif;*.ico;*.webp;*.heic;*.heif;*.avif;"
+        CAMERA_RAW_FILE_PATTERNS L";*.svg;*.qoi;*.hdr\0HDR Files (*.hdr)\0*.hdr\0SVG Files (*.svg)\0*.svg\0QOI Files (*.qoi)\0*.qoi\0PNG Files (*.png)\0*.png\0JPEG Files (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0WebP Files (*.webp)\0*.webp\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = MAX_PATH;
     if (!initialDir.empty()) {
@@ -320,8 +321,10 @@ void ViewerApp::RegisterFileAssociations() {
         {L".jpg", true}, {L".jpeg", true}, {L".png", true}, {L".bmp", true},
         {L".gif", true}, {L".tiff", true}, {L".tif", true}, {L".ico", true},
         {L".webp", true}, {L".heic", true}, {L".heif", true}, {L".avif", true},
-        {L".cr2", true}, {L".cr3", true}, {L".nef", true}, {L".dng", true},
-        {L".arw", true}, {L".orf", true}, {L".rw2", true},
+        {L".cr2", true}, {L".cr3", true}, {L".crw", true}, {L".nef", true},
+        {L".nrw", true}, {L".dng", true}, {L".arw", true}, {L".sr2", true},
+        {L".srf", true}, {L".orf", true}, {L".rw2", true}, {L".raf", true},
+        {L".pef", true}, {L".srw", true}, {L".rwl", true},
         {L".svg", false}, {L".qoi", false}, {L".hdr", false}
     };
 

@@ -63,6 +63,10 @@ using Microsoft::WRL::ComPtr;
 #pragma comment(lib, "winmm.lib")
 #include <timeapi.h>
 
+// Shared by the Open dialog, folder navigation, and RAW load error handling.
+#define CAMERA_RAW_FILE_PATTERNS \
+    L"*.cr2;*.cr3;*.crw;*.nef;*.nrw;*.dng;*.arw;*.sr2;*.srf;*.orf;*.rw2;*.raf;*.pef;*.srw;*.rwl"
+
 constexpr UINT WM_APP_IMAGE_LOADED = (WM_APP + 1);
 constexpr UINT WM_APP_IMAGE_LOAD_FAILED = (WM_APP + 2);
 constexpr UINT WM_APP_IMAGE_READY = (WM_APP + 7);
