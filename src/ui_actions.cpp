@@ -227,7 +227,7 @@ void ViewerApp::HandlePaste() {
         m_ctx.hasShownImage = true;
     }
 
-    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+    StopAnimationTimer();
     UpdateWindowTitle();
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }

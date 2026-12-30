@@ -924,7 +924,7 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
         }
 
         // Clear the old image state before displaying new
-        KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+        StopAnimationTimer();
         m_ctx.d2dBitmap = nullptr;
         m_ctx.highResImageSource = nullptr;
         m_ctx.animationD2DBitmaps.clear();
@@ -1011,15 +1011,10 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
                 m_ctx.wicConverter = m_ctx.currentAnimatedConverter;
                 m_ctx.wicConverterOriginal = m_ctx.currentAnimatedConverter;
             }
-
-            if (animated && !m_ctx.animationFrameDelays.empty()) {
-                SetTimer(m_ctx.hWnd, ANIMATION_TIMER_ID, m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame], nullptr);
-            }
         }
         m_ctx.stagedFrames.clear();
         m_ctx.stagedDelays.clear();
         m_ctx.stagedSvgData.clear();
-        m_ctx.isLoading = false;
 
         if (!m_ctx.isSvg) {
             m_ctx.currentOrientation = m_ctx.stagedOrientation;
@@ -1034,6 +1029,12 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
             case 8: m_ctx.rotationAngle = 270; break;
             }
         }
+
+        if (m_ctx.startupSizeSequence == seqId) {
+            m_ctx.startupSizeSequence = 0;
+            if (!m_ctx.isFullScreen) SizeStartupWindowToImage();
+        }
+        m_ctx.isLoading = false;
 
         if (m_ctx.enableFadeAnimation) {
             m_ctx.isFading = true;
@@ -1112,9 +1113,11 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
             }
             StartPreloading();
         }
+        if (m_ctx.isAnimated) StartAnimationTimer();
     }
     else {
         m_ctx.isLoading = false;
+        StopAnimationTimer();
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
         m_ctx.wicConverter = nullptr;
         m_ctx.wicConverterOriginal = nullptr;
@@ -1138,7 +1141,7 @@ void ViewerApp::OnDirReady(int seqId) {
 // Fallback  handler
 void ViewerApp::FinalizeImageLoad(bool success, int foundIndex) {
     m_ctx.isLoading = false;
-    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+    StopAnimationTimer();
     {
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
         m_ctx.d2dBitmap = nullptr;
@@ -1163,7 +1166,7 @@ void ViewerApp::FinalizeImageLoad(bool success, int foundIndex) {
 void ViewerApp::CleanupLoadingThread() {
     m_ctx.cancelPreloading = true;
     CleanupPreloadingThreads();
-    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+    StopAnimationTimer();
 }
 
 void ViewerApp::CleanupPreloadingThreads() {

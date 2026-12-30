@@ -35,6 +35,7 @@
 #include <dxgi1_2.h>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 #include <wil/resource.h>
@@ -220,6 +221,10 @@ struct AppContext {
     std::wstring currentFilePathOverride;
     UINT currentOrientation = 1;
     bool startFullScreen = false;
+    bool independentLaunch = false;
+    bool hideContextMenu = false;
+    POINT startupImagePosition{};
+    int startupSizeSequence = 0;
     bool alwaysOnTop = false;
     bool isDraggingImage = false;
     bool rightClickScrolled = false; 
@@ -286,6 +291,7 @@ struct AppContext {
     // Animation State
     bool isAnimated = false;
     bool isAnimationPaused = false;
+    std::chrono::steady_clock::time_point animationDeadline{};
     std::vector<ComPtr<ID2D1Bitmap>> animationD2DBitmaps;
     std::vector<AnimationFrameMetadata> animationFrameMetadata;
     std::vector<AnimationFrameMetadata> stagedFrameMetadata;
@@ -385,6 +391,7 @@ public:
     void SetActualSize();
     void SetZoomLevel(float zoom);
     void ToggleFullScreen();
+    void SizeStartupWindowToImage();
     void UpdateWindowTitle();
     void OpenFileAction();
     void LoadImageFromFile(const std::wstring& filePath, bool startAtEnd = false);
@@ -407,6 +414,9 @@ public:
     void UpdateCropDrag(POINT pt);
     void DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
         float pixelsToBitmapX, float pixelsToBitmapY, bool showHighRes);
+    void StartAnimationTimer();
+    void StopAnimationTimer();
+    void ScheduleAnimationFrame();
     void UpdateViewToCurrentFrame();
     void DeleteCurrentImage();
     void HandleDropFiles(HDROP hDrop);

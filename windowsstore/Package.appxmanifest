@@ -3,11 +3,13 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:desktop2="http://schemas.microsoft.com/appx/manifest/desktop/windows10/2"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   xmlns:uap18="http://schemas.microsoft.com/appx/manifest/uap/windows10/18"
-  IgnorableNamespaces="uap com desktop2 rescap uap18">
+  IgnorableNamespaces="uap uap3 com desktop desktop2 rescap uap18">
 
   <Identity
     Name="Deminimis.MinimalImageViewer"
@@ -44,6 +46,11 @@
       </uap:VisualElements>
 		
 		<Extensions>
+			<uap3:Extension Category="windows.appExecutionAlias" EntryPoint="Windows.FullTrustApplication">
+				<uap3:AppExecutionAlias>
+					<desktop:ExecutionAlias Alias="MinimalImageViewer.exe" />
+				</uap3:AppExecutionAlias>
+			</uap3:Extension>
 			<uap:Extension Category="windows.fileTypeAssociation">
 				<uap:FileTypeAssociation Name="minimalimageviewer">
 					<uap:SupportedFileTypes>

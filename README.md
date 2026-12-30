@@ -353,6 +353,28 @@ Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `Rotat
 
 ---
 
+### Command-line launch options
+
+Run the portable executable from PowerShell:
+
+```powershell
+.\MinimalImageViewer.exe --fullscreen --no-context-menu --file ".\wallpaper.jpg"
+.\MinimalImageViewer.exe --window-rect=0,0,300,50 --file ".\header.jpg"
+.\MinimalImageViewer.exe --window-rect=0,50,900,100 --file ".\strip.jpg"
+.\MinimalImageViewer.exe --window-position=0,150 --file ".\badge.png"
+```
+
+- Pass an image path on its own or use `--file PATH`. Put options before a positional image path and quote paths that contain spaces.
+- `--fullscreen` uses the viewer's existing borderless fullscreen mode. `--window-rect=X,Y,W,H` opens a borderless window at the specified position and size. `--window-position=X,Y` sizes the borderless window to the first image, fitting the window within the nearest monitor's work area. Choose one of these options per launch.
+- Rectangle values are physical desktop pixels. The primary monitor starts at `0,0`. Monitors to its left or above it can have negative coordinates.
+- `--no-context-menu` hides the viewer's context menu for that launch.
+- `--new-instance` opens a separate process even with Single Instance enabled. Fullscreen, window placement, and menu suppression also open independent processes. Independent windows skip the automatic settings save on exit.
+- `--help` writes the launch options to standard output and exits with code 0. Invalid arguments write an error to standard error and exit with code 1. Launches without a console or redirected output show a dialog.
+
+The Microsoft Store version registers `MinimalImageViewer.exe` as an app execution alias. Run the same commands without the leading `.\` to use the installed app.
+
+The viewer uses the Windows GUI subsystem. To make Command Prompt wait and report the exit code, use `start "" /wait MinimalImageViewer.exe --help`. In PowerShell, use `Start-Process MinimalImageViewer.exe -ArgumentList '--help' -Wait -PassThru` and read the returned process's `ExitCode`. Use the executable's full path for a portable copy outside your PATH.
+
 ### 💾 Portable Configuration
 
 - Settings are stored in `MIV-settings.ini`.

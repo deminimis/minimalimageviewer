@@ -6,9 +6,28 @@
 
 #pragma comment(lib, "comctl32.lib")
 
+void ViewerApp::StartAnimationTimer() {
+    if (!m_ctx.isAnimated || m_ctx.isAnimationPaused || m_ctx.animationFrameDelays.empty() ||
+        m_ctx.isLoading || IsIconic(m_ctx.hWnd)) return;
 
+    m_ctx.animationDeadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame]);
+    ScheduleAnimationFrame();
+}
 
+void ViewerApp::StopAnimationTimer() {
+    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+    m_ctx.animationDeadline = {};
+}
 
+void ViewerApp::ScheduleAnimationFrame() {
+    using namespace std::chrono;
+    const auto remaining = ceil<milliseconds>(m_ctx.animationDeadline - steady_clock::now());
+    const auto wait = std::max(remaining, milliseconds(USER_TIMER_MINIMUM));
+    if (!SetTimer(m_ctx.hWnd, ANIMATION_TIMER_ID, static_cast<UINT>(wait.count()), nullptr)) {
+        StopAnimationTimer();
+    }
+}
 
 void ViewerApp::OnPaint(HWND hWnd) {
     PAINTSTRUCT ps{};
@@ -182,7 +201,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
         if (m_ctx.animationFrameDelays.size() > 1) {
             if (!m_ctx.isAnimationPaused) {
                 m_ctx.isAnimationPaused = true;
-                KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+                StopAnimationTimer();
             }
             else {
                 m_ctx.currentAnimationFrame = (m_ctx.currentAnimationFrame + 1) % m_ctx.animationFrameDelays.size();
@@ -193,8 +212,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_RESUME_ANIM:
         if (m_ctx.animationFrameDelays.size() > 1 && m_ctx.isAnimationPaused) {
             m_ctx.isAnimationPaused = false;
-            UINT delay = m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame];
-            SetTimer(m_ctx.hWnd, ANIMATION_TIMER_ID, delay > 0 ? delay : 100, nullptr);
+            StartAnimationTimer();
         }
         break;
     case IDM_ANIM_NEXT_FRAME:
@@ -202,7 +220,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
             const UINT frameCount = static_cast<UINT>(m_ctx.animationFrameDelays.size());
 
             m_ctx.isAnimationPaused = true;
-            KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+            StopAnimationTimer();
             m_ctx.currentAnimationFrame = (m_ctx.currentAnimationFrame + 1) % frameCount;
             UpdateViewToCurrentFrame();
         }
@@ -212,7 +230,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
             const UINT frameCount = static_cast<UINT>(m_ctx.animationFrameDelays.size());
 
             m_ctx.isAnimationPaused = true;
-            KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+            StopAnimationTimer();
             m_ctx.currentAnimationFrame = (m_ctx.currentAnimationFrame + frameCount - 1) % frameCount;
             UpdateViewToCurrentFrame();
         }
@@ -220,7 +238,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_ANIM_FIRST_FRAME:
         if (m_ctx.isAnimated && !m_ctx.animationFrameDelays.empty()) {
             m_ctx.isAnimationPaused = true;
-            KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+            StopAnimationTimer();
             m_ctx.currentAnimationFrame = 0;
             UpdateViewToCurrentFrame();
         }
@@ -254,6 +272,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
 
 
 void ViewerApp::OnContextMenu(HWND hWnd, POINT pt) {
+    if (m_ctx.hideContextMenu) return;
     HMENU hMenu = CreatePopupMenu();
 
     auto addAction = [&](HMENU menu, UINT id, ActionID act, const wchar_t* text, UINT flags = MF_STRING) {
@@ -393,7 +412,6 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             L"Save Error", MB_OK | MB_ICONERROR);
         break;
     case WM_APP_IMAGE_LOAD_FAILED:
-        KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
         if (lParam != 0) {
             if (m_ctx.loadSequenceId == (int)lParam) {
                 FinalizeImageLoad(false, -1);
@@ -406,26 +424,37 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
 
     case WM_TIMER:
         if (wParam == ANIMATION_TIMER_ID) {
-            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-            if (m_ctx.isAnimated && !m_ctx.animationFrameDelays.empty()) {
-                const UINT frameCount = static_cast<UINT>(m_ctx.animationFrameDelays.size());
-
-                UINT currentDelay = m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame];
-                m_ctx.currentAnimationFrame = (m_ctx.currentAnimationFrame + 1) % frameCount;
-                UINT nextDelay = m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame];
-
-                m_ctx.currentAnimatedConverter = GetCompositedAnimationFrame(m_ctx.currentAnimationFrame);
-                m_ctx.wicConverterOriginal = m_ctx.currentAnimatedConverter;
-                m_ctx.wicConverter = m_ctx.currentAnimatedConverter;
-                m_ctx.d2dBitmap = nullptr; // Force D2D recreation
-
-                UpdateWindowTitle();
-                InvalidateRect(hWnd, nullptr, FALSE);
-                if (currentDelay != nextDelay) {
-                    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
-                    SetTimer(m_ctx.hWnd, ANIMATION_TIMER_ID, nextDelay, nullptr);
-                }
+            using namespace std::chrono;
+            if (m_ctx.animationDeadline == steady_clock::time_point{}) break;
+            if (m_ctx.isLoading) {
+                StopAnimationTimer();
+                break;
             }
+
+            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+            const auto now = steady_clock::now();
+            if (now < m_ctx.animationDeadline) {
+                ScheduleAnimationFrame();
+                break;
+            }
+
+            m_ctx.currentAnimationFrame = (m_ctx.currentAnimationFrame + 1) % m_ctx.animationFrameDelays.size();
+            const auto delay = milliseconds(m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame]);
+            // Keep deadlines aligned through timer jitter. Reset after a long stall.
+            constexpr auto maxLateness = milliseconds(100);
+            if (now - m_ctx.animationDeadline >= maxLateness) {
+                m_ctx.animationDeadline = now;
+            }
+            m_ctx.animationDeadline += delay;
+            ScheduleAnimationFrame();
+
+            m_ctx.currentAnimatedConverter = GetCompositedAnimationFrame(m_ctx.currentAnimationFrame);
+            m_ctx.wicConverterOriginal = m_ctx.currentAnimatedConverter;
+            m_ctx.wicConverter = m_ctx.currentAnimatedConverter;
+            m_ctx.d2dBitmap = nullptr; // Force D2D recreation
+
+            UpdateWindowTitle();
+            InvalidateRect(hWnd, nullptr, FALSE);
         }
         else if (wParam == LOADING_TIMER_ID) {
             KillTimer(m_ctx.hWnd, LOADING_TIMER_ID);
@@ -689,7 +718,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_SIZE:
         if (m_ctx.renderTarget) {
             if (wParam == SIZE_MINIMIZED) {
-                KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+                StopAnimationTimer();
             }
             else {
                 if (m_ctx.swapChain) {
@@ -702,16 +731,12 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
                     m_ctx.renderTarget->CreateBitmapFromDxgiSurface(backBuffer.Get(), &bmpProps, &targetBmp);
                     m_ctx.renderTarget->SetTarget(targetBmp.Get());
                 }
-                if (m_ctx.isAnimated && !m_ctx.animationFrameDelays.empty()) {
-                    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
-                    SetTimer(m_ctx.hWnd, ANIMATION_TIMER_ID, m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame], nullptr);
-                }
+                if (m_ctx.isAnimated) StartAnimationTimer();
             }
         }
         if (wParam != SIZE_MINIMIZED) UpdateZoomOnResize();
         break;
     case WM_DESTROY:
-        KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
         KillTimer(m_ctx.hWnd, AUTO_REFRESH_TIMER_ID);
         if (m_ctx.hPropsWnd) {
             DestroyWindow(m_ctx.hPropsWnd);
@@ -720,7 +745,9 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             m_ctx.windowPlacement.length = sizeof(WINDOWPLACEMENT);
             GetWindowPlacement(m_ctx.hWnd, &m_ctx.windowPlacement);
         }
-        WriteSettings(m_ctx.settingsPath, m_ctx.windowPlacement, m_ctx.startFullScreen, m_ctx.alwaysOnTop);
+        if (!m_ctx.independentLaunch) {
+            WriteSettings(m_ctx.settingsPath, m_ctx.windowPlacement, m_ctx.startFullScreen, m_ctx.alwaysOnTop);
+        }
         CleanupLoadingThread();
         DiscardDeviceResources();
         PostQuitMessage(0);
