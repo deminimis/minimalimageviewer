@@ -31,12 +31,11 @@ static std::wstring FormatFileSize(const LARGE_INTEGER& fileSize) {
 
 ImageProperties ViewerApp::GetCurrentOsdProperties() {
     ImageProperties pProps = {};
-    if (m_ctx.currentImageIndex < 0 || m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {
-        if (!m_ctx.currentFilePathOverride.empty()) pProps.filePath = m_ctx.currentFilePathOverride;
+    if (m_ctx.loadingFilePath.empty() || m_ctx.loadingFilePath == L"Clipboard Image") {
         return pProps;
     }
 
-    pProps.filePath = m_ctx.imageFiles[m_ctx.currentImageIndex];
+    pProps.filePath = m_ctx.loadingFilePath;
     UINT w = 0, h = 0;
     if (GetCurrentImageSize(&w, &h)) {
         double ratio = static_cast<double>(w) / h;

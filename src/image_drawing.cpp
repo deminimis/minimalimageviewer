@@ -523,7 +523,7 @@ void ViewerApp::Render() {
             }
         }
 
-        if (m_ctx.isOsdVisible && hasImage) {
+        if (m_ctx.isOsdVisible && hasImage && !m_ctx.isLoading) {
             DrawOsdOverlay(m_ctx.renderTarget.Get(), countInset);
         }
     }
