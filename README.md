@@ -378,6 +378,7 @@ The viewer uses the Windows GUI subsystem. To make Command Prompt wait and repor
 ### 💾 Portable Configuration
 
 - Settings are stored in `MIV-settings.ini`.
+- When there is no current image folder or that folder is unavailable, **Ctrl+O** starts in `C:\` by default. To use a different folder, set `OpenFallbackDirectory=D:\` under `[Settings]` in `MIV-settings.ini`. Use an existing absolute directory. An invalid setting falls back to `C:\`. The INI is beside the portable executable or in the Store app's local data under `deminimis\MinimalImageViewer`.
 - Set `CropFilenamePattern={filename}_{area}.{ext}` under `[Settings]` to customize crop names. For example, cropping a 320×240 rectangle starting at pixel (10, 20) from `photo.jpg` suggests `photo_10-20-320x240.jpg`. The coordinates refer to the source image before rotation or flipping. PNG is the default for source formats other than PNG, JPEG, and BMP.
 
 - No registry usage

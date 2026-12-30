@@ -4,20 +4,21 @@
 
 void ViewerApp::OpenFileAction() {
     std::wstring initialDir;
-    if (!m_ctx.currentDirectory.empty()) {
-        if (GetFileAttributesW(m_ctx.currentDirectory.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            // Folder deleted: safely fall back to Pictures folder to avoid System32
-            PWSTR picturesPath = nullptr;
-            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &picturesPath))) {
-                initialDir = picturesPath;
-                CoTaskMemFree(picturesPath);
-            }
-            else {
-                initialDir = L"C:\\";
-            }
+    if (!m_ctx.currentDirectory.empty() && PathIsDirectoryW(m_ctx.currentDirectory.c_str())) {
+        initialDir = m_ctx.currentDirectory;
+    }
+    else {
+        wchar_t fallback[MAX_PATH] = {};
+        const DWORD length = GetPrivateProfileStringW(L"Settings", L"OpenFallbackDirectory", L"",
+            fallback, ARRAYSIZE(fallback), m_ctx.settingsPath.c_str());
+        if (length == 2 && PathGetDriveNumberW(fallback) >= 0) {
+            fallback[2] = L'\\';
+        }
+        if (length && length < ARRAYSIZE(fallback) - 1 && !PathIsRelativeW(fallback) && PathIsDirectoryW(fallback)) {
+            initialDir = fallback;
         }
         else {
-            initialDir = m_ctx.currentDirectory;
+            initialDir = L"C:\\";
         }
     }
 
