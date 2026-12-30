@@ -127,7 +127,7 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
 - Fit to Window (`Ctrl+0` on either keyboard section, or double-click)
 - Actual Size (`Ctrl+NumpadMultiply`, `Ctrl+8`, or `Ctrl+Shift+8`)
 - Toggle Fit to Window and Actual Size (`Z` or middle mouse button)
-- Custom zoom dialog (`Ctrl+Shift+Z`)
+- Custom zoom dialog (`Ctrl+Alt+Z`)
 - Instant next / previous image navigation
     - Use arrow keys, customizable keys, mouse cursor on sides of screen, mouse buttons, or right click + scroll 
 
@@ -183,7 +183,7 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
   - Drag to select an area, or drag a corner handle to resize it. A magnifier shows the active corner during the drag.
   - Scroll to zoom and Shift-drag to pan while the selection follows the image.
   - `Ctrl+Shift+S` → Export a copy beside the source image and keep the source and selection open.
-  - `Ctrl+Z` → Clear the selection. `Esc` or `C` exits crop mode.
+  - `Ctrl+Z` → Clear the selection. `Ctrl+Shift+Z` → Restore it. `Esc` or `C` exits crop mode.
   - Full-resolution export uses the same Windows codecs as Deep Zoom. Large images loaded through built-in fallback decoders export at preview resolution.
 
 - **Resize Tool**
@@ -270,7 +270,7 @@ Each `[Bindings]` entry replaces that action's default or dialog shortcut. Use `
 
 Key names are case-insensitive. Use letters, digits, `F1`–`F24`, or names such as `Esc`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`, `Up`, `Down`, and `AppsKey`. Numpad keys use `Numpad0`–`Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, and `NumpadDecimal`. Punctuation such as `+`, `-`, and `*` follows the active keyboard layout when the viewer reads the shortcut. Combine a key with `Ctrl`, `Shift`, or `Alt`, then use `|` between alternatives.
 
-Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `Paste`, `Save`, `SaveAs`, `Delete`, `Undo`, `CenterImage`, `ToggleOSD`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
+Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `Paste`, `Save`, `SaveAs`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
 
 ---
 

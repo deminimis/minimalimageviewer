@@ -53,7 +53,10 @@ void ViewerApp::HandleCommand(WORD cmd) {
         }
         break;
     case IDM_COPY:          HandleCopy(); break;
-    case IDM_PASTE:         HandlePaste(); break;
+    case IDM_PASTE:
+        m_ctx.pasteRetryUntil = GetTickCount64() + 300;
+        HandlePaste();
+        break;
     case IDM_NEXT_IMG:
     case IDM_PREV_IMG: {
         const int direction = cmd == IDM_NEXT_IMG ? 1 : -1;
@@ -152,9 +155,21 @@ void ViewerApp::HandleCommand(WORD cmd) {
         break;
     }
 
-    case IDM_UNDO:
-        if (m_ctx.isCropMode) {
+    case IDM_UNDO: {
+        if (!m_ctx.isCropMode) break;
+        const bool hasSelection = HasCrop();
+        if (hasSelection || m_ctx.isSelectingCropRect) {
+            const auto selection = m_ctx.cropRect;
             ClearCrop();
+            if (hasSelection) m_ctx.cropRedoRect = selection;
+            InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+        }
+        break;
+    }
+    case IDM_REDO:
+        if (m_ctx.isCropMode && m_ctx.cropRedoRect) {
+            m_ctx.cropRect = *m_ctx.cropRedoRect;
+            m_ctx.cropRedoRect.reset();
             InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
         }
         break;
@@ -429,6 +444,9 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             if (m_ctx.isSlideshowActive) {
                 NavigateImage(1, true);
             }
+        }
+        else if (wParam == PASTE_RETRY_TIMER_ID && m_ctx.pasteRetryUntil) {
+            HandlePaste();
         }
         
         else if (wParam == AUTO_REFRESH_TIMER_ID) {

@@ -145,66 +145,91 @@ void ViewerApp::HandleCopy() {
 }
 
 void ViewerApp::HandlePaste() {
-    if (OpenClipboard(m_ctx.hWnd)) {
-        if (IsClipboardFormatAvailable(CF_HDROP)) {
-            HANDLE hData = GetClipboardData(CF_HDROP);
-            if (hData) {
-                HDROP hDrop = static_cast<HDROP>(hData);
-                UINT charsRequired = DragQueryFileW(hDrop, 0, nullptr, 0);
-                if (charsRequired > 0) {
-                    std::wstring filePath(charsRequired + 1, L'\0');
-                    if (DragQueryFileW(hDrop, 0, filePath.data(), charsRequired + 1)) {
-                        filePath.resize(charsRequired);
-                        LoadImageFromFile(filePath);
-                    }
+    const bool withinRetryWindow = GetTickCount64() < m_ctx.pasteRetryUntil;
+    if (withinRetryWindow && !OpenClipboard(m_ctx.hWnd)) {
+        SetTimer(m_ctx.hWnd, PASTE_RETRY_TIMER_ID, 25, nullptr);
+        return;
+    }
+    KillTimer(m_ctx.hWnd, PASTE_RETRY_TIMER_ID);
+    m_ctx.pasteRetryUntil = 0;
+    if (!withinRetryWindow) return;
+
+    if (auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP))) {
+        wchar_t path[MAX_PATH];
+        const UINT length = DragQueryFileW(drop, 0, nullptr, 0);
+        if (length && length < ARRAYSIZE(path) && DragQueryFileW(drop, 0, path, ARRAYSIZE(path))) {
+            CloseClipboard();
+            LoadImageFromFile(path);
+            return;
+        }
+    }
+
+    auto* factory = m_ctx.wicFactory.Get();
+    ComPtr<IWICBitmapSource> source;
+    if (auto bitmap = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP))) {
+        ComPtr<IWICBitmap> wicBitmap;
+        if (SUCCEEDED(factory->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapUseAlpha, &wicBitmap))) {
+            source = wicBitmap;
+        }
+    }
+
+    ComPtr<IStream> png;
+    if (!source) {
+        static const UINT formats[] = { RegisterClipboardFormatW(L"PNG"), RegisterClipboardFormatW(L"image/png") };
+        for (UINT format : formats) {
+            if (auto data = GetClipboardData(format)) {
+                const SIZE_T size = GlobalSize(data);
+                if (!size || size > UINT_MAX) continue;
+                if (wil::unique_hglobal_locked bytes{ data }) {
+                    png.Attach(SHCreateMemStream(static_cast<const BYTE*>(bytes.get()), static_cast<UINT>(size)));
+                    if (png) break;
                 }
             }
         }
-        else if (IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB)) {
-            HBITMAP hBitmap = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP));
-            if (hBitmap) {
-               std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-                ComPtr<IWICBitmap> wicBitmap;
-                HRESULT hr = m_ctx.wicFactory->CreateBitmapFromHBITMAP(hBitmap, NULL, WICBitmapUseAlpha, &wicBitmap);
-
-                if (SUCCEEDED(hr)) {
-                    if (ComPtr<IWICFormatConverter> converter = ConvertToFormat(m_ctx.wicFactory.Get(), wicBitmap.Get())) {
-                        // reset state for new pasted image
-                        ClearCrop();
-                        m_ctx.isCropMode = false;
-                        m_ctx.isDownscaled = false;
-                        m_ctx.isSvg = false;
-                        m_ctx.wicConverter = converter;
-                        m_ctx.wicConverterOriginal = converter;
-                        m_ctx.d2dBitmap = nullptr;
-                        m_ctx.animationFrameMetadata.clear();
-                        m_ctx.animationFrameDelays.clear();
-                        m_ctx.isAnimated = false;
-                        // clear file context
-                        m_ctx.imageFiles.clear();
-                        m_ctx.currentImageIndex = -1;
-                        m_ctx.currentDirectory = L"";
-                        m_ctx.loadingFilePath = L"Clipboard Image";
-                        m_ctx.originalContainerFormat = GUID_ContainerFormatPng;
-                        m_ctx.isOsdCacheValid = false;
-
-                        if (m_ctx.preserveZoomBetweenImages) ApplyZoomForNewImage(false);
-                        else {
-                            SetActualSize();
-                            m_ctx.hasShownImage = true;
-                        }
-
-                        // stop animations
-                        KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
-                        SetWindowTextW(m_ctx.hWnd, L"Clipboard Image - Minimal Image Viewer v2.0.7");
-                        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-                    }
-                }
-            }
-        } 
-
-        CloseClipboard();
     }
+    CloseClipboard();
+
+    if (png) {
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (SUCCEEDED(factory->CreateDecoderFromStream(png.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+            SUCCEEDED(decoder->GetFrame(0, &frame))) {
+            source = frame;
+        }
+    }
+    if (!source) return;
+    auto converter = ConvertToFormat(factory, source.Get());
+    if (!converter) return;
+
+    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+    ++m_ctx.loadSequenceId;
+    m_ctx.isLoading = false;
+    ClearCrop();
+    m_ctx.isCropMode = false;
+    m_ctx.isDownscaled = false;
+    m_ctx.isSvg = false;
+    m_ctx.wicConverter = converter;
+    m_ctx.wicConverterOriginal = converter;
+    m_ctx.d2dBitmap = nullptr;
+    m_ctx.animationFrameMetadata.clear();
+    m_ctx.animationFrameDelays.clear();
+    m_ctx.isAnimated = false;
+    m_ctx.imageFiles.clear();
+    m_ctx.currentImageIndex = -1;
+    m_ctx.currentDirectory.clear();
+    m_ctx.loadingFilePath = L"Clipboard Image";
+    m_ctx.originalContainerFormat = GUID_ContainerFormatPng;
+    m_ctx.isOsdCacheValid = false;
+
+    if (m_ctx.preserveZoomBetweenImages) ApplyZoomForNewImage(false);
+    else {
+        SetActualSize();
+        m_ctx.hasShownImage = true;
+    }
+
+    KillTimer(m_ctx.hWnd, ANIMATION_TIMER_ID);
+    UpdateWindowTitle();
+    InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
 void ViewerApp::OpenFileLocationAction() {

@@ -24,6 +24,7 @@
 #include <string>
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -74,6 +75,7 @@ constexpr UINT LOADING_TIMER_ID = 4;
 constexpr UINT NAV_DEBOUNCE_TIMER_ID = 6;
 constexpr UINT KEYBINDING_TIMER_ID = 7;
 constexpr UINT SLIDESHOW_TIMER_ID = 8;
+constexpr UINT PASTE_RETRY_TIMER_ID = 9;
 
 enum class BackgroundColor {
     Grey = 0,
@@ -99,7 +101,7 @@ enum class ZoomMode {
 enum ActionID {
     Act_Next = 0, Act_Prev, Act_ZoomIn, Act_ZoomOut, Act_Fit, Act_Actual,
     Act_Fullscreen, Act_RotateCW, Act_RotateCCW, Act_Flip, Act_Crop, Act_CustomZoom, Act_Exit,
-    Act_Open, Act_Refresh, Act_Copy, Act_Paste, Act_Save, Act_SaveAs, Act_Delete, Act_Undo,
+    Act_Open, Act_Refresh, Act_Copy, Act_Paste, Act_Save, Act_SaveAs, Act_Delete, Act_Undo, Act_Redo,
     Act_CenterImage, Act_ToggleOSD, Act_PlayPause, Act_ResumeAnim,
     Act_AnimNext, Act_AnimPrev, Act_AnimFirst, Act_ContextMenu, Act_Slideshow,
     Act_Resize, Act_Preferences, Act_SortNameAsc, Act_SortNameDesc, Act_SortDateAsc,
@@ -185,6 +187,7 @@ struct AppContext {
     ComPtr<IDXGISwapChain1> swapChain = nullptr;
     ComPtr<ID2D1Bitmap> d2dBitmap = nullptr;
     int pendingNavIndex = -1;
+    ULONGLONG pasteRetryUntil = 0;
     ComPtr<IWICBitmapSource> wicConverter = nullptr;
     ComPtr<IWICBitmapSource> wicConverterOriginal = nullptr;
     FastByteBuffer rawFileData;
@@ -307,6 +310,7 @@ struct AppContext {
     bool isCropMode = false;
     bool isSelectingCropRect = false;
     D2D1_RECT_F cropRect = {};
+    std::optional<D2D1_RECT_F> cropRedoRect;
     D2D1_POINT_2F cropAnchor = {};
     D2D1_POINT_2F cropDragPoint = {};
     D2D1_POINT_2F cropDragOffset = {};

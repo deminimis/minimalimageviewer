@@ -711,6 +711,7 @@ void ViewerApp::ClearCrop() {
     bool wasSelecting = m_ctx.isSelectingCropRect;
     m_ctx.isSelectingCropRect = false;
     m_ctx.cropRect = {};
+    m_ctx.cropRedoRect.reset();
     if (wasSelecting && GetCapture() == m_ctx.hWnd) ReleaseCapture();
 }
 
@@ -731,6 +732,7 @@ void ViewerApp::StartCropDrag(POINT pt) {
     auto inverse = transform;
     if (!inverse.Invert()) return;
 
+    m_ctx.cropRedoRect.reset();
     auto pointer = D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y));
     auto point = inverse.TransformPoint(pointer);
     m_ctx.cropAnchor = ClampCropPoint(point, width, height);

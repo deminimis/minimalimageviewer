@@ -60,6 +60,7 @@
 #define IDM_READING_STEP_50         1085
 #define IDM_READING_STEP_80         1086
 #define IDM_TOGGLE_ZOOM             1087
+#define IDM_REDO                    1088
 
 #define IDD_RESIZE_DIALOG           201
 #define IDD_RESIZE_PERCENT_DIALOG   206

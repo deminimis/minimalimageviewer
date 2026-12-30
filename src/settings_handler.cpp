@@ -22,7 +22,7 @@ constexpr struct BindingAction {
     { L"RotateCCW", IDM_ROTATE_CCW, MAKEWORD(VK_DOWN, HOTKEYF_EXT) },
     { L"Flip", IDM_FLIP, 'F' },
     { L"Crop", IDM_CROP, 'C' },
-    { L"CustomZoom", IDM_CUSTOM_ZOOM, MAKEWORD('Z', Ctrl | Shift) },
+    { L"CustomZoom", IDM_CUSTOM_ZOOM, MAKEWORD('Z', Ctrl | HOTKEYF_ALT) },
     { L"Exit", IDM_EXIT, VK_ESCAPE },
     { L"Open", IDM_OPEN, MAKEWORD('O', Ctrl) },
     { L"Refresh", IDM_REFRESH, VK_F5 },
@@ -32,6 +32,7 @@ constexpr struct BindingAction {
     { L"SaveAs", IDM_SAVE_AS, MAKEWORD('S', Ctrl | Shift) },
     { L"Delete", IDM_DELETE_IMG, MAKEWORD(VK_DELETE, HOTKEYF_EXT) },
     { L"Undo", IDM_UNDO, MAKEWORD('Z', Ctrl) },
+    { L"Redo", IDM_REDO, MAKEWORD('Z', Ctrl | Shift) },
     { L"CenterImage", IDM_CENTER_IMAGE, 0 },
     { L"ToggleOSD", IDM_TOGGLE_OSD, 'I' },
     { L"PlayPause", IDM_PLAY_PAUSE, VK_SPACE },
@@ -201,6 +202,11 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     for (int i = 0; i < Act_Count; ++i) {
         const auto& action = actions[i];
         m_ctx.hotkeys[i] = WithExtendedKey(static_cast<WORD>(getInt(L"Keys", action.name, action.defaultKey)));
+    }
+    // Older versions persisted the default Custom Zoom shortcut under [Keys].
+    if (m_ctx.hotkeys[Act_CustomZoom] == actions[Act_Redo].defaultKey &&
+        getInt(L"Keys", L"Redo", -1) == static_cast<UINT>(-1)) {
+        m_ctx.hotkeys[Act_CustomZoom] = actions[Act_CustomZoom].defaultKey;
     }
 
     wchar_t bindings[8192];
