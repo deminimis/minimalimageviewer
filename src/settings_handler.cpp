@@ -165,6 +165,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
         };
 
     fullscreen = getInt(L"Settings", L"StartFullScreen", 0) == 1;
+    m_ctx.borderless = getInt(L"Settings", L"Borderless", 0) == 1;
     m_ctx.alwaysOnTop = getInt(L"Settings", L"AlwaysOnTop", 0) == 1;
     m_ctx.smoothScaling = getInt(L"Settings", L"SmoothScaling", 1) == 1;
     m_ctx.enableFadeAnimation = getInt(L"Settings", L"EnableFadeAnimation", 1) == 1;

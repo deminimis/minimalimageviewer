@@ -220,6 +220,7 @@ struct AppContext {
     bool readingFit = false;
     int readingStepPercent = 90;
     bool isFullScreen = false;
+    bool borderless = false;
     LONG savedStyle = 0;
     WINDOWPLACEMENT windowPlacement = { sizeof(WINDOWPLACEMENT) };
     std::wstring currentFilePathOverride;
@@ -249,6 +250,8 @@ struct AppContext {
     ULONGLONG loadStartTime = 0;
 
     std::wstring loadingFilePath;
+    std::wstring imageTitleDetails;
+    int titleZoomPercent = -1;
     GUID originalContainerFormat = {};
     bool startAtEnd = false;
 
@@ -257,6 +260,7 @@ struct AppContext {
     std::vector<UINT> stagedDelays;
     UINT stagedWidth = 0;
     UINT stagedHeight = 0;
+    UINT stagedBitsPerPixel = 0;
     UINT stagedOrientation = 1;
     ComPtr<IWICFormatConverter> stagedStaticConverter; // Fast static 
 
@@ -312,6 +316,8 @@ struct AppContext {
     bool showImageCounter = true;
     bool isOsdCacheValid = false;
     std::wstring cachedOsdText;
+    ComPtr<IDWriteTextLayout> osdLayout;
+    DWRITE_TEXT_METRICS osdMetrics{};
 
     bool isFlippedHorizontal = false;
 
@@ -399,6 +405,8 @@ public:
     void ToggleFullScreen();
     void SizeStartupWindowToImage();
     void UpdateWindowTitle();
+    void SetImageTitleDetails(UINT bitsPerPixel, LONGLONG fileSize = 0);
+    void UpdateWindowTitleOnZoom();
     void OpenFileAction();
     void LoadImageFromFile(const std::wstring& filePath, bool startAtEnd = false);
     void FinalizeImageLoad(bool success, int foundIndex);

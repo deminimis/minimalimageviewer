@@ -3,7 +3,6 @@
 #include <propvarutil.h>
 #include <propsys.h>
 #include <propkey.h>
-#include <format>
 
 std::wstring GetPropertyString(IPropertyStore* pStore, REFPROPERTYKEY key) {
     if (!pStore) return L"N/A";
@@ -46,25 +45,22 @@ std::wstring GetContainerFormatName(const GUID& guid, IWICImagingFactory* wicFac
     return L"Unknown";
 }
 
-std::wstring GetBitDepth(IWICBitmapFrameDecode* pFrame, IWICImagingFactory* wicFactory) {
+UINT GetBitsPerPixel(IWICBitmapSource* source, IWICImagingFactory* wicFactory) {
     WICPixelFormatGUID pixelFormatGuid;
-    if (FAILED(pFrame->GetPixelFormat(&pixelFormatGuid))) {
-        return L"N/A";
+    if (FAILED(source->GetPixelFormat(&pixelFormatGuid))) {
+        return 0;
     }
 
     ComPtr<IWICComponentInfo> componentInfo;
     if (FAILED(wicFactory->CreateComponentInfo(pixelFormatGuid, &componentInfo))) {
-        return L"N/A";
+        return 0;
     }
 
     ComPtr<IWICPixelFormatInfo> pixelFormatInfo;
     if (FAILED(componentInfo->QueryInterface(IID_PPV_ARGS(&pixelFormatInfo)))) {
-        return L"N/A";
+        return 0;
     }
 
     UINT bpp = 0;
-    if (SUCCEEDED(pixelFormatInfo->GetBitsPerPixel(&bpp))) {
-        return std::format(L"{}-bit", bpp);
-    }
-    return L"N/A";
+    return SUCCEEDED(pixelFormatInfo->GetBitsPerPixel(&bpp)) ? bpp : 0;
 }

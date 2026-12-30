@@ -162,66 +162,66 @@ void ViewerApp::DiscardDeviceResources() {
     m_ctx.highResImageSource = nullptr;
 }
 
+static constexpr float OverlayPaddingFactor = 0.55f;
+static constexpr float OverlayCornerFactor = 0.4f;
+
 void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomInset) {
+    if (!m_ctx.textFormat || !m_ctx.textBrush || !m_ctx.fadeBrush) return;
+    const auto size = renderTarget->GetSize();
+    const float em = m_ctx.textFormat->GetFontSize();
+    const float padding = em * OverlayPaddingFactor;
+    const float corner = em * OverlayCornerFactor;
+    const float textWidth = size.width - padding * 4;
+    if (textWidth <= 0 || size.height <= padding * 4 + bottomInset) return;
+
     if (!m_ctx.isOsdCacheValid) {
+        m_ctx.osdLayout.Reset();
         ImageProperties props = GetCurrentOsdProperties();
         if (props.filePath.empty()) {
             m_ctx.cachedOsdText.clear();
             return;
         }
 
-        std::wstring osdText;
-        osdText += L"Image Format: " + props.imageFormat + L"\n";
-        osdText += L"Dimensions: " + props.dimensions + L"   Aspect Ratio: " + props.aspectRatio + L"   Orientation: " + props.orientation + L"\n";
-        osdText += L"Bit Depth: " + props.bitDepth + L"\n";
-        osdText += L"DPI: " + props.dpi + L"\n";
-        osdText += L"\n";
+        std::wstring osdText = props.dimensions + L"  ·  " + props.imageFormat + L"\n";
+        osdText += L"Aspect Ratio: " + props.aspectRatio + L"   Orientation: " + props.orientation + L"\n";
+        osdText += L"Bit Depth: " + props.bitDepth + L"   DPI: " + props.dpi + L"\n\n";
         osdText += L"File Size: " + props.fileSize + L"\n";
         osdText += L"Attributes: " + props.attributes + L"\n";
-        osdText += L"\n";
         osdText += L"F-stop: " + props.fStop + L"  Exposure: " + props.exposureTime + L"  ISO: " + props.iso + L"\n";
-        osdText += L"Author: " + props.author + L"  Software: " + props.software + L"\n";
+        osdText += L"Author: " + props.author + L"  Software: " + props.software;
 
-        m_ctx.cachedOsdText = osdText;
+        m_ctx.cachedOsdText = std::move(osdText);
         m_ctx.isOsdCacheValid = true;
     }
 
     if (m_ctx.cachedOsdText.empty()) return;
+    if (!m_ctx.osdLayout || m_ctx.osdLayout->GetMaxWidth() != textWidth) {
+        m_ctx.osdLayout.Reset();
+        if (FAILED(m_ctx.writeFactory->CreateTextLayout(m_ctx.cachedOsdText.c_str(),
+            static_cast<UINT32>(m_ctx.cachedOsdText.size()), m_ctx.textFormat.Get(),
+            textWidth, size.height, &m_ctx.osdLayout))) return;
+        const auto headingLength = static_cast<UINT32>(m_ctx.cachedOsdText.find(L'\n'));
+        m_ctx.osdLayout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, { 0, headingLength });
+        if (FAILED(m_ctx.osdLayout->GetMetrics(&m_ctx.osdMetrics))) {
+            m_ctx.osdLayout.Reset();
+            return;
+        }
+    }
 
-    D2D1_SIZE_F rtSize = renderTarget->GetSize();
-    float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
-    float padding = 10.0f * dpiScale;
-    float lineHeight = 18.0f * dpiScale;
-    float textHeight = lineHeight * 8 + padding * 2;
+    const float bottom = size.height - padding - bottomInset;
+    const float top = std::max(padding, bottom - m_ctx.osdMetrics.height - padding * 2);
+    const float right = std::min(size.width - padding, padding * 3 + m_ctx.osdMetrics.width);
 
     renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-
-    ComPtr<IDWriteTextLayout> textLayout;
-    if (FAILED(m_ctx.writeFactory->CreateTextLayout(
-        m_ctx.cachedOsdText.c_str(),
-        static_cast<UINT32>(m_ctx.cachedOsdText.length()),
-        m_ctx.textFormat.Get(),
-        rtSize.width - 2 * padding,
-        rtSize.height,
-        &textLayout
-    ))) return;
-
-    DWRITE_TEXT_METRICS metrics;
-    textLayout->GetMetrics(&metrics);
-
-    float bgWidth = metrics.widthIncludingTrailingWhitespace + padding * 2;
-    float bgHeight = metrics.height + padding * 2;
-    float bgX = padding;
-    float bgY = rtSize.height - bgHeight - padding - bottomInset;
-    D2D1_RECT_F bgRect = D2D1::RectF(bgX, bgY, bgX + bgWidth, bgY + bgHeight);
-
-    ComPtr<ID2D1SolidColorBrush> bgBrush;
-    renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.6f), &bgBrush);
-    renderTarget->FillRectangle(bgRect, bgBrush.Get());
-    D2D1_RECT_F textRect = D2D1::RectF(bgX + padding, bgY + padding, bgX + bgWidth - padding, bgY + bgHeight - padding);
-
+    renderTarget->FillRoundedRectangle(D2D1::RoundedRect(
+        D2D1::RectF(padding, top, right, bottom), corner, corner), m_ctx.fadeBrush.Get());
+    const bool clip = top + padding * 2 + m_ctx.osdMetrics.height > bottom;
+    if (clip) renderTarget->PushAxisAlignedClip(
+        D2D1::RectF(padding, top, right, bottom - padding), D2D1_ANTIALIAS_MODE_ALIASED);
     m_ctx.textBrush->SetColor(D2D1::ColorF(D2D1::ColorF::White));
-    renderTarget->DrawTextLayout(D2D1::Point2F(textRect.left, textRect.top), textLayout.Get(), m_ctx.textBrush.Get());
+    renderTarget->DrawTextLayout(D2D1::Point2F(padding * 2, top + padding),
+        m_ctx.osdLayout.Get(), m_ctx.textBrush.Get());
+    if (clip) renderTarget->PopAxisAlignedClip();
 }
 
 static bool IsIntegerZoom(float zoom) {
@@ -467,36 +467,33 @@ void ViewerApp::Render() {
             }
         }
         else if (!hasImage && !m_ctx.isLoading && m_ctx.textFormat && m_ctx.textBrush) {
-            RECT rc;
-            GetClientRect(m_ctx.hWnd, &rc);
-            D2D1_RECT_F layoutRect = D2D1::RectF(
-                static_cast<float>(rc.left),
-                static_cast<float>(rc.top),
-                static_cast<float>(rc.right),
-                static_cast<float>(rc.bottom)
-            );
-            D2D1_COLOR_F textColor;
-            if (m_ctx.bgColor == BackgroundColor::White || m_ctx.bgColor == BackgroundColor::Transparent) {
-                textColor = D2D1::ColorF(D2D1::ColorF::Black);
+            const auto size = m_ctx.renderTarget->GetSize();
+            const float em = m_ctx.textFormat->GetFontSize();
+            const float margin = std::min(em, size.width * 0.05f);
+            std::wstring prompt = Tr(StrId::OpenImage);
+            const auto headingLength = static_cast<UINT32>(prompt.size());
+            prompt += L"\n\n";
+            if (m_ctx.menuHotkeys[Act_Open]) {
+                prompt += GetHotkeyString(m_ctx.menuHotkeys[Act_Open]);
+                prompt += L"  ·  ";
             }
-            else {
-                textColor = D2D1::ColorF(D2D1::ColorF::White);
-            }
-            m_ctx.textBrush->SetColor(textColor);
+            prompt += Tr(StrId::EmptyPrompt);
 
-            m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-            m_ctx.textFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            const wchar_t* emptyTxt = Tr(StrId::EmptyPrompt);
-            m_ctx.renderTarget->DrawTextW(
-                emptyTxt,
-                static_cast<UINT32>(wcslen(emptyTxt)),
-                m_ctx.textFormat.Get(),
-                layoutRect,
-                m_ctx.textBrush.Get()
-            );
-            m_ctx.textFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            ComPtr<IDWriteTextLayout> layout;
+            if (SUCCEEDED(m_ctx.writeFactory->CreateTextLayout(prompt.c_str(),
+                static_cast<UINT32>(prompt.size()), m_ctx.textFormat.Get(),
+                size.width - margin * 2, size.height, &layout))) {
+                layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                layout->SetFontSize(em * 1.6f, { 0, headingLength });
+                layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, { 0, headingLength });
+                const bool light = m_ctx.bgColor == BackgroundColor::White ||
+                    m_ctx.bgColor == BackgroundColor::Transparent;
+                m_ctx.textBrush->SetColor(D2D1::ColorF(light ? D2D1::ColorF::Black : D2D1::ColorF::White));
+                m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+                m_ctx.renderTarget->DrawTextLayout(D2D1::Point2F(margin, 0),
+                    layout.Get(), m_ctx.textBrush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
         }
 
         float countInset = 0.0f;
@@ -506,20 +503,21 @@ void ViewerApp::Render() {
             wchar_t count[48];
             const int length = swprintf_s(count, L"%d / %zu", m_ctx.currentImageIndex + 1, m_ctx.imageFiles.size());
             const float em = m_ctx.textFormat->GetFontSize();
-            const float padding = em * 0.4f;
+            const float padding = em * OverlayPaddingFactor;
+            const float corner = em * OverlayCornerFactor;
             const auto size = m_ctx.renderTarget->GetSize();
             const float width = length * em * 0.65f;
             const float height = em * 1.3f;
             if (length > 0 && size.width >= width + padding * 4 && size.height >= height + padding * 4) {
                 const float top = size.height - height - padding * 3;
                 m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
-                m_ctx.renderTarget->FillRectangle(D2D1::RectF(padding, top,
-                    width + padding * 3, size.height - padding), m_ctx.fadeBrush.Get());
+                m_ctx.renderTarget->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(padding, top,
+                    width + padding * 3, size.height - padding), corner, corner), m_ctx.fadeBrush.Get());
                 m_ctx.textBrush->SetColor(D2D1::ColorF(D2D1::ColorF::White));
                 m_ctx.renderTarget->DrawTextW(count, static_cast<UINT32>(length), m_ctx.textFormat.Get(),
                     D2D1::RectF(padding * 2, top + padding, width + padding * 2, size.height - padding * 2),
                     m_ctx.textBrush.Get());
-                countInset = height + padding * 2;
+                countInset = height + padding * 3;
             }
         }
 
@@ -569,6 +567,7 @@ void ViewerApp::FitImageToWindow(ZoomMode mode) {
     }
     m_ctx.offsetX = 0.0f;
     m_ctx.offsetY = 0.0f;
+    UpdateWindowTitleOnZoom();
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
@@ -635,6 +634,7 @@ void ViewerApp::FitReadingPage(ReadingPosition position) {
     m_ctx.zoomFactor = zoom;
     if (!keepZoom) m_ctx.offsetX = 0.0f;
     m_ctx.readingFit = true;
+    UpdateWindowTitleOnZoom();
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
@@ -680,6 +680,7 @@ void ViewerApp::ZoomImage(float factor, POINT pt) {
     m_ctx.offsetX += (mouseXBeforeZoom - mouseXAfterZoom);
     m_ctx.offsetY += (mouseYBeforeZoom - mouseYAfterZoom);
     m_ctx.zoomFactor = newZoomFactor;
+    UpdateWindowTitleOnZoom();
 
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }

@@ -6,4 +6,4 @@
 
 std::wstring GetPropertyString(IPropertyStore* pStore, REFPROPERTYKEY key);
 std::wstring GetContainerFormatName(const GUID& guid, IWICImagingFactory* wicFactory);
-std::wstring GetBitDepth(IWICBitmapFrameDecode* pFrame, IWICImagingFactory* wicFactory);
+UINT GetBitsPerPixel(IWICBitmapSource* source, IWICImagingFactory* wicFactory);

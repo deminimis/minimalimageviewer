@@ -78,7 +78,9 @@ ImageProperties ViewerApp::GetCurrentOsdProperties() {
     if (SUCCEEDED(CreateDecoderFromFile(pProps.filePath.c_str(), &decoder))) {
         ComPtr<IWICBitmapFrameDecode> frame;
         if (SUCCEEDED(decoder->GetFrame(0, &frame))) {
-            pProps.bitDepth = GetBitDepth(frame.Get(), m_ctx.wicFactory.Get());
+            if (const UINT bits = GetBitsPerPixel(frame.Get(), m_ctx.wicFactory.Get())) {
+                pProps.bitDepth = std::format(L"{}-bit", bits);
+            }
             double dpiX, dpiY;
             if (SUCCEEDED(frame->GetResolution(&dpiX, &dpiY))) {
                 pProps.dpi = std::format(L"{} x {} DPI", static_cast<int>(dpiX + 0.5), static_cast<int>(dpiY + 0.5));

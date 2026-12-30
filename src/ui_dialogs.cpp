@@ -89,7 +89,7 @@ static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
     const auto exStyle = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_EXSTYLE));
 
     // Match the client dimensions of IDD_PREFERENCES_DIALOG in Resource.rc.
-    RECT content{ 0, 0, 250, 445 };
+    RECT content{ 0, 0, 280, 454 };
     MapDialogRect(dialog, &content);
     RECT frame = content;
     AdjustWindowRectExForDpi(&frame, style & ~(WS_VSCROLL | WS_HSCROLL), FALSE, exStyle, dpi);
@@ -136,14 +136,16 @@ static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
 static void ApplyPreferencesTranslations(HWND hDlg) {
     SetWindowTextW(hDlg, Tr(StrId::PreferencesTitle));
 
-    SetDlgItemTextW(hDlg, IDC_STATIC_BG_GROUP, Tr(StrId::BackgroundColor));
+    SetDlgItemTextW(hDlg, IDC_STATIC_APPEARANCE_GROUP, Tr(StrId::Appearance));
+    SetDlgItemTextW(hDlg, IDC_STATIC_BG_LABEL, Tr(StrId::BackgroundColor));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_GREY, Tr(StrId::GreyDefault));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_BLACK, Tr(StrId::Black));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_WHITE, Tr(StrId::White));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_TRANSPARENT, Tr(StrId::Transparent));
     SetDlgItemTextW(hDlg, IDC_RADIO_BG_TRANSPARENT_DARK, Tr(StrId::TransparentDark));
 
-    SetDlgItemTextW(hDlg, IDC_STATIC_APP_GROUP, Tr(StrId::ApplicationSettings));
+    SetDlgItemTextW(hDlg, IDC_STATIC_NAVIGATION_GROUP, Tr(StrId::Navigation));
+    SetDlgItemTextW(hDlg, IDC_STATIC_BEHAVIOR_GROUP, Tr(StrId::Behavior));
     SetDlgItemTextW(hDlg, IDC_CHECK_ALWAYS_ON_TOP, Tr(StrId::AlwaysOnTop));
     SetDlgItemTextW(hDlg, IDC_CHECK_START_FULLSCREEN, Tr(StrId::StartFullscreen));
     SetDlgItemTextW(hDlg, IDC_CHECK_SINGLE_INSTANCE, Tr(StrId::SingleInstance));

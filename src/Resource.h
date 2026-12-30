@@ -61,6 +61,7 @@
 #define IDM_READING_STEP_80         1086
 #define IDM_TOGGLE_ZOOM             1087
 #define IDM_REDO                    1088
+#define IDM_BORDERLESS              1089
 #define IDM_CROP_RATIO_FIRST        1090 // 1090-1097 reserved for crop ratios
 
 #define IDD_RESIZE_DIALOG           201
@@ -87,8 +88,8 @@
 #define IDC_CHECK_SINGLE_INSTANCE   2010
 #define IDC_RADIO_ZOOM_FIT          2011
 #define IDC_RADIO_ZOOM_ACTUAL       2012
-#define IDC_STATIC_BG_GROUP         2013
-#define IDC_STATIC_APP_GROUP        2014
+#define IDC_STATIC_APPEARANCE_GROUP 2013
+#define IDC_STATIC_BEHAVIOR_GROUP   2014
 #define IDC_STATIC_ZOOM_GROUP       2015
 #define IDC_CHECK_AUTO_REFRESH      2023  
 #define IDC_CHECK_SMOOTH_SCALING    2026
@@ -105,6 +106,8 @@
 #define IDC_RADIO_ZOOM_ADAPTIVE     2039
 #define IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES 2040
 #define IDC_CHECK_SHOW_IMAGE_COUNTER 2050
+#define IDC_STATIC_NAVIGATION_GROUP 2051
+#define IDC_STATIC_BG_LABEL         2052
 
 #define IDC_BINDING_OVERRIDE        2041
 #define IDC_STATIC                  -1

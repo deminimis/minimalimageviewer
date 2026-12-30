@@ -169,6 +169,15 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_READING_STEP_90:  m_ctx.readingStepPercent = 90; break;
     case IDM_READING_STEP_100: m_ctx.readingStepPercent = 100; break;
     case IDM_FULLSCREEN:    ToggleFullScreen(); break;
+    case IDM_BORDERLESS:
+        if ((GetWindowLongW(m_ctx.hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
+            m_ctx.borderless = !m_ctx.borderless;
+            SetWindowPos(m_ctx.hWnd, nullptr, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            WritePrivateProfileStringW(L"Settings", L"Borderless", m_ctx.borderless ? L"1" : L"0",
+                m_ctx.settingsPath.c_str());
+        }
+        break;
     case IDM_DELETE_IMG:    DeleteCurrentImage(); break;
     case IDM_EXIT:
         if (m_ctx.isCropMode) HandleCommand(IDM_CROP);
@@ -421,6 +430,9 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     }
     AppendMenuW(hViewMenu, MF_SEPARATOR, 0, nullptr);
     addAction(hViewMenu, IDM_FULLSCREEN, Act_Fullscreen, Tr(StrId::FullScreen));
+    const bool hasWindowFrame = (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+    AppendMenuW(hViewMenu, MF_STRING | (hasWindowFrame ? MF_ENABLED : MF_GRAYED) |
+        (m_ctx.borderless ? MF_CHECKED : MF_UNCHECKED), IDM_BORDERLESS, Tr(StrId::Borderless));
     addAction(hViewMenu, IDM_SLIDESHOW, Act_Slideshow, Tr(StrId::ToggleSlideshow));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hViewMenu, Tr(StrId::View));
 
@@ -474,6 +486,20 @@ LRESULT CALLBACK ViewerApp::StaticWndProc(HWND hWnd, UINT message, WPARAM wParam
 LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT dragStart = {};
     switch (message) {
+    case WM_NCCALCSIZE:
+        if (m_ctx.borderless && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
+            RECT& client = wParam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam)->rgrc[0]
+                                  : *reinterpret_cast<RECT*>(lParam);
+            if (IsZoomed(hWnd)) {
+                // Keep the maximized client inside the work area, including on secondary monitors.
+                MONITORINFO monitor{ sizeof(monitor) };
+                if (GetMonitorInfoW(MonitorFromRect(&client, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                    IntersectRect(&client, &client, &monitor.rcWork);
+                }
+            }
+            return 0;
+        }
+        return DefWindowProc(hWnd, message, wParam, lParam);
     case WM_APP_IMAGE_READY:
         OnImageReady(wParam != 0, (int)lParam);
         break;
@@ -587,6 +613,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         if (m_ctx.writeFactory) {
             float dpiScale = HIWORD(wParam) / 96.0f;
             m_ctx.textFormat = nullptr;
+            m_ctx.osdLayout.Reset();
 
             wchar_t localeName[LOCALE_NAME_MAX_LENGTH] = {};
             if (!GetUserDefaultLocaleName(localeName, ARRAYSIZE(localeName))) {
@@ -684,6 +711,11 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN: {
+        if (message == WM_LBUTTONDOWN && (wParam & MK_CONTROL) && m_ctx.borderless &&
+            (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
+            SendMessageW(hWnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
+            return 0;
+        }
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         if (m_ctx.isCropMode) {
             if (wParam & MK_SHIFT) {

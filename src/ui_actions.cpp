@@ -1,6 +1,6 @@
 ﻿#include "viewer.h"
-
-
+#include "exif_utils.h"
+#include <appmodel.h>
 
 void ViewerApp::OpenFileAction() {
     std::wstring initialDir;
@@ -83,6 +83,7 @@ void ViewerApp::DeleteCurrentImage() {
                                     m_ctx.isDownscaled = false;
                                     m_ctx.d2dBitmap = nullptr;
                                     m_ctx.loadingFilePath = L"";
+                                    m_ctx.imageTitleDetails.clear();
                                 }
                                 InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
                                 SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.0.7");
@@ -202,6 +203,7 @@ void ViewerApp::HandlePaste() {
     if (!source) return;
     auto converter = ConvertToFormat(factory, source.Get());
     if (!converter) return;
+    const UINT bitsPerPixel = GetBitsPerPixel(source.Get(), factory);
 
     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
     ++m_ctx.loadSequenceId;
@@ -220,6 +222,7 @@ void ViewerApp::HandlePaste() {
     m_ctx.currentImageIndex = -1;
     m_ctx.currentDirectory.clear();
     m_ctx.loadingFilePath = L"Clipboard Image";
+    m_ctx.imageTitleDetails.clear();
     m_ctx.originalContainerFormat = GUID_ContainerFormatPng;
     m_ctx.isOsdCacheValid = false;
 
@@ -230,7 +233,7 @@ void ViewerApp::HandlePaste() {
     }
 
     StopAnimationTimer();
-    UpdateWindowTitle();
+    SetImageTitleDetails(bitsPerPixel);
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
@@ -255,14 +258,32 @@ void ViewerApp::SetWallpaper() {
         return;
     }
 
-    PWSTR localAppDataPath = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &localAppDataPath))) {
+    wil::unique_cotaskmem_string localAppDataPath;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_NO_PACKAGE_REDIRECTION,
+        nullptr, localAppDataPath.put()))) {
         MessageBoxW(m_ctx.hWnd, L"Could not get AppData path.", L"Set Wallpaper", MB_ICONERROR);
         return;
     }
-    std::wstring wallpaperDir = std::wstring(localAppDataPath) + L"\\MinimalImageViewer";
-    CoTaskMemFree(localAppDataPath);
-    SHCreateDirectoryExW(nullptr, wallpaperDir.c_str(), nullptr);
+
+    std::wstring wallpaperDir = localAppDataPath.get();
+    wchar_t packageFamilyName[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
+    UINT32 packageFamilyNameLength = ARRAYSIZE(packageFamilyName);
+    const LONG packageResult = GetCurrentPackageFamilyName(&packageFamilyNameLength, packageFamilyName);
+    if (packageResult == ERROR_SUCCESS) {
+        // Explorer needs the on-disk path, outside the package's virtualized AppData view.
+        wallpaperDir += std::wstring(L"\\Packages\\") + packageFamilyName + L"\\LocalState";
+    }
+    else if (packageResult == APPMODEL_ERROR_NO_PACKAGE) {
+        wallpaperDir += L"\\MinimalImageViewer";
+    }
+    else {
+        MessageBoxW(m_ctx.hWnd, L"Could not determine the wallpaper folder.", L"Set Wallpaper", MB_ICONERROR);
+        return;
+    }
+    if (!CreateDirectoryW(wallpaperDir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        MessageBoxW(m_ctx.hWnd, L"Could not create the wallpaper folder.", L"Set Wallpaper", MB_ICONERROR);
+        return;
+    }
 
     std::wstring wallpaperPath = wallpaperDir + L"\\wallpaper.bmp";
     HRESULT hr = EncodeAndSaveImage(source, wallpaperPath, GUID_ContainerFormatBmp);

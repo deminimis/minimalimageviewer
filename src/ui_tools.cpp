@@ -1,21 +1,44 @@
 ﻿#include "viewer.h"
 #include <stdio.h>
 #include <format>
+#include <iterator>
+#include <numeric>
+
+void ViewerApp::SetImageTitleDetails(UINT bitsPerPixel, LONGLONG fileSize) {
+    m_ctx.imageTitleDetails = m_ctx.loadingFilePath;
+    UINT width = 0, height = 0;
+    if (GetCurrentImageSize(&width, &height) && width && height) {
+        std::format_to(std::back_inserter(m_ctx.imageTitleDetails), L" {}x{}", width, height);
+        if (bitsPerPixel) {
+            std::format_to(std::back_inserter(m_ctx.imageTitleDetails), L"x{}", bitsPerPixel);
+        }
+        const UINT divisor = std::gcd(width, height);
+        std::format_to(std::back_inserter(m_ctx.imageTitleDetails), L" {}/{}({:.3f}:1)",
+            width / divisor, height / divisor, static_cast<double>(width) / height);
+    }
+    wchar_t sizeText[64];
+    if (fileSize > 0 && StrFormatByteSizeW(fileSize, sizeText, ARRAYSIZE(sizeText))) {
+        m_ctx.imageTitleDetails += L' ';
+        m_ctx.imageTitleDetails += sizeText;
+    }
+    UpdateWindowTitle();
+}
+
+void ViewerApp::UpdateWindowTitleOnZoom() {
+    if (!m_ctx.imageTitleDetails.empty() && !m_ctx.isLoading &&
+        m_ctx.titleZoomPercent != static_cast<int>(m_ctx.zoomFactor * 100.0f + 0.5f)) {
+        UpdateWindowTitle();
+    }
+}
 
 void ViewerApp::UpdateWindowTitle() {
-    const std::wstring appNameAndVersion = L"Minimal Image Viewer v2.0.7";
+    if (m_ctx.imageTitleDetails.empty() || m_ctx.isLoading) return;
 
-    if (m_ctx.loadingFilePath.empty()) {
-        SetWindowTextW(m_ctx.hWnd, appNameAndVersion.c_str());
-        return;
-    }
-
-    std::wstring title = m_ctx.loadingFilePath;
+    m_ctx.titleZoomPercent = static_cast<int>(m_ctx.zoomFactor * 100.0f + 0.5f);
+    std::wstring title = std::format(L"{} {}%", m_ctx.imageTitleDetails, m_ctx.titleZoomPercent);
     if (m_ctx.animationFrameDelays.size() > 1) {
-        title = std::format(L"{} (Frame {}/{}) - {}", m_ctx.loadingFilePath, m_ctx.currentAnimationFrame + 1, m_ctx.animationFrameDelays.size(), appNameAndVersion);
-    }
-    else {
-        title = std::format(L"{} - {}", m_ctx.loadingFilePath, appNameAndVersion);
+        std::format_to(std::back_inserter(title), L" (Frame {}/{})",
+            m_ctx.currentAnimationFrame + 1, m_ctx.animationFrameDelays.size());
     }
     SetWindowTextW(m_ctx.hWnd, title.c_str());
 }

@@ -1,4 +1,5 @@
 ﻿#include "viewer.h"
+#include "exif_utils.h"
 #include <memory>
 #include <algorithm>
 #include <cstdlib>
@@ -199,6 +200,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
     m_ctx.loadStartTime = GetTickCount64();
     SetTimer(m_ctx.hWnd, LOADING_TIMER_ID, 700, nullptr);
     m_ctx.loadingFilePath = filePath;
+    m_ctx.imageTitleDetails.clear();
     m_ctx.startAtEnd = startAtEnd;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
@@ -210,6 +212,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         m_ctx.stagedDelays.clear();
         m_ctx.stagedWidth = 0;
         m_ctx.stagedHeight = 0;
+        m_ctx.stagedBitsPerPixel = 0;
         m_ctx.stagedOrientation = 1;
         m_ctx.stagedSvgData.clear();
     }
@@ -379,6 +382,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                         m_ctx.stagedRawFileData = std::move(rawData);
                         m_ctx.stagedWidth = desc.width;
                         m_ctx.stagedHeight = desc.height;
+                        m_ctx.stagedBitsPerPixel = desc.channels * 8;
                         m_ctx.originalContainerFormat = GUID_NULL;
                         m_ctx.stagedOrientation = 1;
                         m_ctx.stagedDownscaled = downscaled;
@@ -554,6 +558,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
 
                 m_ctx.stagedWidth = static_cast<UINT>(hdrW);
                 m_ctx.stagedHeight = static_cast<UINT>(hdrH);
+                m_ctx.stagedBitsPerPixel = 32; // Radiance RGBE stores four bytes per pixel.
                 m_ctx.originalContainerFormat = GUID_NULL;
                 m_ctx.stagedOrientation = 1;
                 m_ctx.stagedDownscaled = downscaled;
@@ -612,6 +617,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                     m_ctx.stagedRawFileData = std::move(rawData);
                     m_ctx.stagedWidth = (UINT)w;
                     m_ctx.stagedHeight = (UINT)h;
+                    m_ctx.stagedBitsPerPixel = comp * 8;
                     m_ctx.originalContainerFormat = GUID_NULL;
                     m_ctx.stagedOrientation = 1;
                     m_ctx.stagedDownscaled = downscaled;
@@ -763,12 +769,14 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
                 if (ComPtr<IWICFormatConverter> finalConverter = ConvertToFormat(localFactory.Get(), sourceToCache.Get())) {
                     // D2D decodes straight to gpu vram
                     ComPtr<IWICFormatConverter> d2dConverter = finalConverter;
+                    const UINT bitsPerPixel = GetBitsPerPixel(frame.Get(), localFactory.Get());
                     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
                     m_ctx.stagedStaticConverter = d2dConverter;
                     m_ctx.stagedRawFileData = std::move(rawData); // Transfer memory ownership to context
                     m_ctx.stagedWicStream = stream;
                     m_ctx.stagedWidth = frameWidth;
                     m_ctx.stagedHeight = frameHeight;
+                    m_ctx.stagedBitsPerPixel = bitsPerPixel;
                     m_ctx.originalContainerFormat = containerFormat;
                     m_ctx.stagedOrientation = exifOrientation;
                     m_ctx.stagedDownscaled = downscaled;
@@ -783,6 +791,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         std::vector<UINT> allFramesDelays;
         std::vector<AppContext::AnimationFrameMetadata> allFramesMetadata;
         UINT canvasWidth = 0, canvasHeight = 0;
+        UINT bitsPerPixel = 0;
 
         ComPtr<IWICMetadataQueryReader> decoderMetadata;
         if (SUCCEEDED(decoder->GetMetadataQueryReader(&decoderMetadata))) {
@@ -805,6 +814,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
             if (canvasWidth == 0 || canvasHeight == 0) {
                 canvasWidth = frameWidth; canvasHeight = frameHeight;
             }
+            if (i == 0) bitsPerPixel = GetBitsPerPixel(frame.Get(), localFactory.Get());
 
             AppContext::AnimationFrameMetadata meta;
             meta.width = frameWidth; meta.height = frameHeight;
@@ -840,6 +850,7 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
 
             m_ctx.stagedWidth = canvasWidth;
             m_ctx.stagedHeight = canvasHeight;
+            m_ctx.stagedBitsPerPixel = bitsPerPixel;
             m_ctx.originalContainerFormat = containerFormat;
             m_ctx.stagedOrientation = exifOrientation;
         }
@@ -1052,12 +1063,16 @@ void ViewerApp::OnImageReady(bool success, int seqId) {
         }
         m_ctx.startAtEnd = false;
 
-        UpdateWindowTitle();
-
+        LONGLONG fileSize = 0;
         WIN32_FILE_ATTRIBUTE_DATA fad = {};
         if (GetFileAttributesExW(m_ctx.loadingFilePath.c_str(), GetFileExInfoStandard, &fad)) {
             m_ctx.lastWriteTime = fad.ftLastWriteTime;
+            ULARGE_INTEGER size{};
+            size.HighPart = fad.nFileSizeHigh;
+            size.LowPart = fad.nFileSizeLow;
+            fileSize = static_cast<LONGLONG>(size.QuadPart);
         }
+        SetImageTitleDetails(m_ctx.stagedBitsPerPixel, fileSize);
 
         // Start background folder scan ONLY AFTER image is ready to display
         bool needsScan = false;
@@ -1159,6 +1174,7 @@ void ViewerApp::FinalizeImageLoad(bool success, int foundIndex) {
     }
     else {
         m_ctx.currentImageIndex = -1;
+        m_ctx.imageTitleDetails.clear();
         SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.0.7");
         CenterImage(true);
     }
