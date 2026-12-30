@@ -1,4 +1,4 @@
-﻿#include "viewer.h"
+#include "viewer.h"
 #include "exif_utils.h"
 #include "operation_limits.h"
 #include <wincrypt.h>
@@ -1422,7 +1422,7 @@ void ViewerApp::FinalizeImageLoad(bool success, int foundIndex) {
     else {
         m_ctx.currentImageIndex = -1;
         m_ctx.imageTitleDetails.clear();
-        SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.0.7");
+        SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.1.0");
         CenterImage(true);
     }
 }

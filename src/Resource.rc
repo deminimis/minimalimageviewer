@@ -1,4 +1,4 @@
-﻿#include <windows.h>
+#include <windows.h>
 #include "resource.h"
 #include <commctrl.h>
 
@@ -137,12 +137,12 @@ BLOCK "040904b0"
 BEGIN
 VALUE "CompanyName", "Deminimis"
 VALUE "FileDescription", "Minimal Image Viewer"
-VALUE "FileVersion", "2.0.7.0"
+VALUE "FileVersion", "2.1.0.0"
 VALUE "InternalName", "MinimalImageViewer.exe"
 VALUE "LegalCopyright", "Deminimis"
 VALUE "OriginalFilename", "MinimalImageViewer.exe"
 VALUE "ProductName", "Minimal Image Viewer"
-VALUE "ProductVersion", "2.0.7.0"
+VALUE "ProductVersion", "2.1.0.0"
 END
 END
 BLOCK "VarFileInfo"

@@ -81,7 +81,7 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 ## ✨ Features
 
 This README describes the current source tree, including unreleased changes. See
-[changes since v2.0.7](CHANGELOG.md) for the release overview and
+[changes since v2.1.0](CHANGELOG.md) for the release overview and
 [validation notes](tests/README.md) for developer checks and measurements.
 
 ### 🖼️ Image Support 

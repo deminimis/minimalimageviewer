@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased — since v2.0.7
+## Unreleased — since v2.1.0
 
-This overview covers commits after the local `v2.0.7` tag and the current working
+This overview covers commits after the local `v2.1.0` tag and the current working
 tree. It does not assign a new release number or imply that these changes are
 already in the GitHub or Microsoft Store downloads. Usage details are in the
 [README](README.md).

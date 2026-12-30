@@ -1,4 +1,4 @@
-﻿#include "viewer.h"
+#include "viewer.h"
 
 #include <cerrno>
 #include <climits>
@@ -317,7 +317,7 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     m_ctx.hWnd = CreateWindowExW(
         exStyle,
         wcex.lpszClassName,
-        L"Minimal Image Viewer v2.0.7",
+        L"Minimal Image Viewer v2.1.0",
         launch.hasWindowRect ? WS_POPUP : WS_OVERLAPPEDWINDOW,
         x, y, w, h,
         nullptr, nullptr, hInstance, this
