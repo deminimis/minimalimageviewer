@@ -89,7 +89,7 @@ static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
     const auto exStyle = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_EXSTYLE));
 
     // Match the client dimensions of IDD_PREFERENCES_DIALOG in Resource.rc.
-    RECT content{ 0, 0, 250, 430 };
+    RECT content{ 0, 0, 250, 445 };
     MapDialogRect(dialog, &content);
     RECT frame = content;
     AdjustWindowRectExForDpi(&frame, style & ~(WS_VSCROLL | WS_HSCROLL), FALSE, exStyle, dpi);
@@ -151,6 +151,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_CHECK_SMOOTH_SCALING, Tr(StrId::SmoothScaling));
     SetDlgItemTextW(hDlg, IDC_CHECK_FADE_ANIMATION, Tr(StrId::FadeAnimation));
     SetDlgItemTextW(hDlg, IDC_CHECK_SHOW_OSD, Tr(StrId::ShowOsd));
+    SetDlgItemTextW(hDlg, IDC_CHECK_SHOW_IMAGE_COUNTER, Tr(StrId::ShowImageCounter));
     SetDlgItemTextW(hDlg, IDC_CHECK_ASK_DELETE, Tr(StrId::AskBeforeDelete));
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM, Tr(StrId::PreserveZoom));
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, Tr(StrId::PreserveZoomBetweenImages));
@@ -205,6 +206,7 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         setCheck(IDC_CHECK_SMOOTH_SCALING, ctx.smoothScaling);
         setCheck(IDC_CHECK_FADE_ANIMATION, ctx.enableFadeAnimation);
         setCheck(IDC_CHECK_SHOW_OSD, ctx.isOsdVisible);
+        setCheck(IDC_CHECK_SHOW_IMAGE_COUNTER, ctx.showImageCounter);
         setCheck(IDC_CHECK_ASK_DELETE, ctx.askToDelete);
         setCheck(IDC_CHECK_PRESERVE_ZOOM, ctx.preserveZoomOnResize);
         setCheck(IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, ctx.preserveZoomBetweenImages);
@@ -342,6 +344,7 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
 
             ctx.enableFadeAnimation = (IsDlgButtonChecked(hDlg, IDC_CHECK_FADE_ANIMATION) == BST_CHECKED);
             ctx.isOsdVisible = (IsDlgButtonChecked(hDlg, IDC_CHECK_SHOW_OSD) == BST_CHECKED);
+            ctx.showImageCounter = (IsDlgButtonChecked(hDlg, IDC_CHECK_SHOW_IMAGE_COUNTER) == BST_CHECKED);
             ctx.askToDelete = (IsDlgButtonChecked(hDlg, IDC_CHECK_ASK_DELETE) == BST_CHECKED);
             ctx.preserveZoomOnResize = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM) == BST_CHECKED);
             ctx.preserveZoomBetweenImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES) == BST_CHECKED);

@@ -605,11 +605,6 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         HandleDropFiles(reinterpret_cast<HDROP>(wParam));
         break;
     case WM_LBUTTONDBLCLK:
-        if (!m_ctx.isCropMode) {
-            FitImageToWindow();
-            break;
-        }
-        [[fallthrough]];
     case WM_LBUTTONDOWN: {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         if (m_ctx.isCropMode) {
@@ -632,6 +627,9 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             }
             else if (!m_ctx.imageFiles.empty() && width > 0 && pt.x > width * 0.92) {
                 HandleCommand(IDM_NEXT_IMG);
+            }
+            else if (message == WM_LBUTTONDBLCLK) {
+                FitImageToWindow();
             }
             else {
                 UINT w = 0, h = 0;

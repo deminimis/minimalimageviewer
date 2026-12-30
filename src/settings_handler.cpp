@@ -169,6 +169,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     m_ctx.smoothScaling = getInt(L"Settings", L"SmoothScaling", 1) == 1;
     m_ctx.enableFadeAnimation = getInt(L"Settings", L"EnableFadeAnimation", 1) == 1;
     m_ctx.isOsdVisible = getInt(L"Settings", L"ShowOSD", 0) == 1;
+    m_ctx.showImageCounter = getInt(L"Settings", L"ShowImageCounter", 1) == 1;
     m_ctx.askToDelete = getInt(L"Settings", L"AskToDelete", 1) == 1;
     m_ctx.preserveZoomOnResize = getInt(L"Settings", L"PreserveZoomOnResize", 0) == 1;
     m_ctx.preserveZoomBetweenImages = getInt(L"Settings", L"PreserveZoomBetweenImages", 0) == 1;
@@ -237,6 +238,7 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
     writeInt(L"Settings", L"SmoothScaling", m_ctx.smoothScaling ? 1 : 0);
     writeInt(L"Settings", L"EnableFadeAnimation", m_ctx.enableFadeAnimation ? 1 : 0);
     writeInt(L"Settings", L"ShowOSD", m_ctx.isOsdVisible ? 1 : 0);
+    writeInt(L"Settings", L"ShowImageCounter", m_ctx.showImageCounter ? 1 : 0);
     writeInt(L"Settings", L"AskToDelete", m_ctx.askToDelete ? 1 : 0);
     writeInt(L"Settings", L"PreserveZoomOnResize", m_ctx.preserveZoomOnResize ? 1 : 0);
     writeInt(L"Settings", L"PreserveZoomBetweenImages", m_ctx.preserveZoomBetweenImages ? 1 : 0);

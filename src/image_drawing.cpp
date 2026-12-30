@@ -1,6 +1,7 @@
 ﻿#include "viewer.h"
 #include <d2d1helper.h>
 #include <numbers>
+#include <cwchar>
 
 
 
@@ -161,7 +162,7 @@ void ViewerApp::DiscardDeviceResources() {
     m_ctx.highResImageSource = nullptr;
 }
 
-void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget) {
+void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomInset) {
     if (!m_ctx.isOsdCacheValid) {
         ImageProperties props = GetCurrentOsdProperties();
         if (props.filePath.empty()) {
@@ -211,7 +212,7 @@ void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget) {
     float bgWidth = metrics.widthIncludingTrailingWhitespace + padding * 2;
     float bgHeight = metrics.height + padding * 2;
     float bgX = padding;
-    float bgY = rtSize.height - bgHeight - padding;
+    float bgY = rtSize.height - bgHeight - padding - bottomInset;
     D2D1_RECT_F bgRect = D2D1::RectF(bgX, bgY, bgX + bgWidth, bgY + bgHeight);
 
     ComPtr<ID2D1SolidColorBrush> bgBrush;
@@ -498,8 +499,32 @@ void ViewerApp::Render() {
             m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         }
 
+        float countInset = 0.0f;
+        if (m_ctx.showImageCounter && hasImage && !m_ctx.isLoading && !m_ctx.isCropMode && m_ctx.textFormat &&
+            m_ctx.textBrush && m_ctx.fadeBrush && m_ctx.currentImageIndex >= 0 &&
+            static_cast<size_t>(m_ctx.currentImageIndex) < m_ctx.imageFiles.size()) {
+            wchar_t count[48];
+            const int length = swprintf_s(count, L"%d / %zu", m_ctx.currentImageIndex + 1, m_ctx.imageFiles.size());
+            const float em = m_ctx.textFormat->GetFontSize();
+            const float padding = em * 0.4f;
+            const auto size = m_ctx.renderTarget->GetSize();
+            const float width = length * em * 0.65f;
+            const float height = em * 1.3f;
+            if (length > 0 && size.width >= width + padding * 4 && size.height >= height + padding * 4) {
+                const float top = size.height - height - padding * 3;
+                m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+                m_ctx.renderTarget->FillRectangle(D2D1::RectF(padding, top,
+                    width + padding * 3, size.height - padding), m_ctx.fadeBrush.Get());
+                m_ctx.textBrush->SetColor(D2D1::ColorF(D2D1::ColorF::White));
+                m_ctx.renderTarget->DrawTextW(count, static_cast<UINT32>(length), m_ctx.textFormat.Get(),
+                    D2D1::RectF(padding * 2, top + padding, width + padding * 2, size.height - padding * 2),
+                    m_ctx.textBrush.Get());
+                countInset = height + padding * 2;
+            }
+        }
+
         if (m_ctx.isOsdVisible && hasImage) {
-            DrawOsdOverlay(m_ctx.renderTarget.Get());
+            DrawOsdOverlay(m_ctx.renderTarget.Get(), countInset);
         }
     }
 

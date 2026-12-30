@@ -1135,6 +1135,7 @@ void ViewerApp::OnDirReady(int seqId) {
         m_ctx.imageFiles = std::move(m_ctx.stagedImageFiles);
         m_ctx.currentImageIndex = m_ctx.stagedFoundIndex;
     }
+    if (m_ctx.showImageCounter && m_ctx.currentImageIndex >= 0) InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
     StartPreloading();
 }
 

@@ -305,6 +305,7 @@ struct AppContext {
 
     std::atomic<bool> isInitialized{ false };
     bool isOsdVisible = false;
+    bool showImageCounter = true;
     bool isOsdCacheValid = false;
     std::wstring cachedOsdText;
 
@@ -475,7 +476,7 @@ private:
     void OnContextMenu(HWND hWnd, POINT pt);
 
     // Drawing Helpers
-    void DrawOsdOverlay(ID2D1DeviceContext* renderTarget);
+    void DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomInset);
 
     // Edit Helpers
     inline ComPtr<IWICFormatConverter> ConvertToFormat(
