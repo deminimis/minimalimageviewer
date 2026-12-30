@@ -1,6 +1,41 @@
-﻿#include "viewer.h"
+#include "viewer.h"
 #include "exif_utils.h"
+#include "operation_limits.h"
 #include <appmodel.h>
+#include <wrl/implements.h>
+
+namespace {
+class RecycleProgressSink final : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IFileOperationProgressSink> {
+public:
+    HRESULT result = E_ABORT;
+    bool recycled = false;
+
+    STDMETHOD(PreDeleteItem)(DWORD flags, IShellItem*) override {
+        // The Shell may offer permanent deletion when recycling is unavailable.
+        return (flags & TSF_DELETE_RECYCLE_IF_POSSIBLE) ? S_OK : E_ABORT;
+    }
+    STDMETHOD(PostDeleteItem)(DWORD, IShellItem*, HRESULT hr, IShellItem* newItem) override {
+        result = hr;
+        recycled = SUCCEEDED(hr) && newItem != nullptr;
+        return S_OK;
+    }
+    STDMETHOD(StartOperations)() override { return S_OK; }
+    STDMETHOD(FinishOperations)(HRESULT) override { return S_OK; }
+    STDMETHOD(PreRenameItem)(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHOD(PostRenameItem)(DWORD, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHOD(PreMoveItem)(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHOD(PostMoveItem)(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHOD(PreCopyItem)(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHOD(PostCopyItem)(DWORD, IShellItem*, IShellItem*, LPCWSTR, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHOD(PreNewItem)(DWORD, IShellItem*, LPCWSTR) override { return S_OK; }
+    STDMETHOD(PostNewItem)(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) override { return S_OK; }
+    STDMETHOD(UpdateProgress)(UINT, UINT) override { return S_OK; }
+    STDMETHOD(ResetTimer)() override { return S_OK; }
+    STDMETHOD(PauseTimer)() override { return S_OK; }
+    STDMETHOD(ResumeTimer)() override { return S_OK; }
+};
+}
 
 void ViewerApp::OpenFileAction() {
     std::wstring initialDir;
@@ -39,7 +74,7 @@ void ViewerApp::OpenFileAction() {
 }
 
 void ViewerApp::DeleteCurrentImage() {
-    if (m_ctx.currentImageIndex < 0 || m_ctx.imageFiles.empty()) return;
+    if (m_ctx.currentImageIndex < 0 || m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) return;
 
     if (m_ctx.askToDelete) {
         if (MessageBoxW(m_ctx.hWnd, Tr(StrId::ConfirmDelete), Tr(StrId::ConfirmDeleteTitle), MB_YESNO | MB_ICONWARNING) != IDYES) {
@@ -52,55 +87,50 @@ void ViewerApp::DeleteCurrentImage() {
     ComPtr<IFileOperation> fileOp;
     HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fileOp));
 
+    auto progress = Microsoft::WRL::Make<RecycleProgressSink>();
+    if (!progress) hr = E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)) hr = fileOp->SetOwnerWindow(m_ctx.hWnd);
     if (SUCCEEDED(hr)) {
-        // Send to recycle bin with no prompt
-        hr = fileOp->SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION);
-        if (SUCCEEDED(hr)) {
-            ComPtr<IShellItem> itemToDelete;
-            hr = SHCreateItemFromParsingName(filePath.c_str(), nullptr, IID_PPV_ARGS(&itemToDelete));
+        hr = fileOp->SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD |
+            FOF_NOCONFIRMATION | FOF_NOERRORUI | FOFX_EARLYFAILURE | FOF_SILENT);
+    }
+    ComPtr<IShellItem> itemToDelete;
+    if (SUCCEEDED(hr)) hr = SHCreateItemFromParsingName(filePath.c_str(), nullptr, IID_PPV_ARGS(&itemToDelete));
+    if (SUCCEEDED(hr)) hr = fileOp->DeleteItem(itemToDelete.Get(), progress.Get());
+    if (SUCCEEDED(hr)) hr = fileOp->PerformOperations();
+    BOOL aborted = TRUE;
+    if (SUCCEEDED(hr)) hr = fileOp->GetAnyOperationsAborted(&aborted);
+    if (FAILED(hr) || aborted || !progress || FAILED(progress->result) || !progress->recycled) {
+        MessageBoxW(m_ctx.hWnd,
+            L"Could not move the image to the Recycle Bin. The file may be in use, or recycling may be unavailable at this location.\n\nThe image has been kept in the viewer.",
+            L"Recycle Bin Error", MB_OK | MB_ICONERROR);
+        return;
+    }
+    m_ctx.imageFiles.erase(m_ctx.imageFiles.begin() + m_ctx.currentImageIndex);
 
-            if (SUCCEEDED(hr)) {
-                hr = fileOp->DeleteItem(itemToDelete.Get(), nullptr);
-
-                if (SUCCEEDED(hr)) {
-                    hr = fileOp->PerformOperations();
-
-                    if (SUCCEEDED(hr)) {
-                        BOOL aborted = FALSE;
-                        fileOp->GetAnyOperationsAborted(&aborted);
-
-                        if (!aborted) {
-                            m_ctx.imageFiles.erase(m_ctx.imageFiles.begin() + m_ctx.currentImageIndex);
-
-                            if (m_ctx.imageFiles.empty()) {
-                                ClearCrop();
-                                m_ctx.isCropMode = false;
-                                m_ctx.currentImageIndex = -1;
-                                {
-                                    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-                                    m_ctx.wicConverter = nullptr;
-                                    m_ctx.wicConverterOriginal = nullptr;
-                                    m_ctx.isDownscaled = false;
-                                    m_ctx.d2dBitmap = nullptr;
-                                    m_ctx.loadingFilePath = L"";
-                                    m_ctx.imageTitleDetails.clear();
-                                }
-                                InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-                                SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.0.7");
-                            }
-                            else {
-                                if (m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {
-                                    m_ctx.currentImageIndex = m_ctx.wrapAroundNavigation
-                                        ? 0
-                                        : static_cast<int>(m_ctx.imageFiles.size()) - 1;
-                                }
-                                LoadImageFromFile(m_ctx.imageFiles[m_ctx.currentImageIndex]);
-                            }
-                        }
-                    }
-                }
-            }
+    if (m_ctx.imageFiles.empty()) {
+        ClearCrop();
+        m_ctx.isCropMode = false;
+        m_ctx.currentImageIndex = -1;
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+            m_ctx.wicConverter = nullptr;
+            m_ctx.wicConverterOriginal = nullptr;
+            m_ctx.isDownscaled = false;
+            m_ctx.d2dBitmap = nullptr;
+            m_ctx.loadingFilePath = L"";
+            m_ctx.imageTitleDetails.clear();
         }
+        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+        SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.0.7");
+    }
+    else {
+        if (m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {
+            m_ctx.currentImageIndex = m_ctx.wrapAroundNavigation
+                ? 0
+                : static_cast<int>(m_ctx.imageFiles.size()) - 1;
+        }
+        LoadImageFromFile(m_ctx.imageFiles[m_ctx.currentImageIndex]);
     }
 }
 
@@ -136,7 +166,9 @@ void ViewerApp::HandleCopy() {
                     wcscpy_s(pPath, m_ctx.loadingFilePath.length() + 1, m_ctx.loadingFilePath.c_str());
 
                     GlobalUnlock(hMemDrop);
-                    SetClipboardData(CF_HDROP, hMemDrop);
+                    if (!SetClipboardData(CF_HDROP, hMemDrop)) {
+                        GlobalFree(hMemDrop);
+                    }
                 }
                 else {
                     GlobalFree(hMemDrop);
@@ -158,20 +190,27 @@ void ViewerApp::HandlePaste() {
     if (!withinRetryWindow) return;
 
     if (auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP))) {
-        wchar_t path[MAX_PATH];
         const UINT length = DragQueryFileW(drop, 0, nullptr, 0);
-        if (length && length < ARRAYSIZE(path) && DragQueryFileW(drop, 0, path, ARRAYSIZE(path))) {
-            CloseClipboard();
-            LoadImageFromFile(path);
-            return;
+        if (length) {
+            std::wstring path(length + 1, L'\0');
+            if (DragQueryFileW(drop, 0, path.data(), length + 1)) {
+                path.resize(length);
+                CloseClipboard();
+                LoadImageFromFile(path);
+                return;
+            }
         }
     }
 
     auto* factory = m_ctx.wicFactory.Get();
     ComPtr<IWICBitmapSource> source;
     if (auto bitmap = static_cast<HBITMAP>(GetClipboardData(CF_BITMAP))) {
+        BITMAP info{};
         ComPtr<IWICBitmap> wicBitmap;
-        if (SUCCEEDED(factory->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapUseAlpha, &wicBitmap))) {
+        if (GetObjectW(bitmap, sizeof(info), &info) == sizeof(info) &&
+            ImageLimits::Fits(info.bmWidth, info.bmHeight, ImageLimits::ClipboardPixels) &&
+            ImageLimits::FitsDecoded(info.bmWidth, info.bmHeight, UINT(info.bmPlanes) * info.bmBitsPixel, ImageLimits::ClipboardPixels) &&
+            SUCCEEDED(factory->CreateBitmapFromHBITMAP(bitmap, nullptr, WICBitmapUseAlpha, &wicBitmap))) {
             source = wicBitmap;
         }
     }
@@ -182,8 +221,11 @@ void ViewerApp::HandlePaste() {
         for (UINT format : formats) {
             if (auto data = GetClipboardData(format)) {
                 const SIZE_T size = GlobalSize(data);
-                if (!size || size > UINT_MAX) continue;
+                if (size < 33 || size > ImageLimits::ClipboardBytes) continue;
                 if (wil::unique_hglobal_locked bytes{ data }) {
+                    // Check IHDR before SHCreateMemStream copies clipboard bytes.
+                    const auto* p = static_cast<const BYTE*>(bytes.get());
+                    if (!ImageLimits::ClipboardPng(p, size)) continue;
                     png.Attach(SHCreateMemStream(static_cast<const BYTE*>(bytes.get()), static_cast<UINT>(size)));
                     if (png) break;
                 }
@@ -201,23 +243,22 @@ void ViewerApp::HandlePaste() {
         }
     }
     if (!source) return;
+    UINT width = 0, height = 0;
+    if (FAILED(source->GetSize(&width, &height)) ||
+        !ImageLimits::Fits(width, height, ImageLimits::ClipboardPixels)) return;
+    const UINT bitsPerPixel = GetBitsPerPixel(source.Get(), factory);
+    if (!ImageLimits::FitsDecoded(width, height, bitsPerPixel, ImageLimits::ClipboardPixels)) return;
     auto converter = ConvertToFormat(factory, source.Get());
     if (!converter) return;
-    const UINT bitsPerPixel = GetBitsPerPixel(source.Get(), factory);
 
     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-    ++m_ctx.loadSequenceId;
+    InvalidateImageLoad();
+    ResetFileImage();
     m_ctx.isLoading = false;
     ClearCrop();
     m_ctx.isCropMode = false;
-    m_ctx.isDownscaled = false;
-    m_ctx.isSvg = false;
     m_ctx.wicConverter = converter;
     m_ctx.wicConverterOriginal = converter;
-    m_ctx.d2dBitmap = nullptr;
-    m_ctx.animationFrameMetadata.clear();
-    m_ctx.animationFrameDelays.clear();
-    m_ctx.isAnimated = false;
     m_ctx.imageFiles.clear();
     m_ctx.currentImageIndex = -1;
     m_ctx.currentDirectory.clear();
@@ -252,52 +293,8 @@ void ViewerApp::SetWallpaper() {
         return;
     }
 
-    ComPtr<IWICBitmapSource> source = GetSaveSource();
-    if (!source) {
-        MessageBoxW(m_ctx.hWnd, L"Could not get image source.", L"Set Wallpaper", MB_ICONERROR);
-        return;
-    }
+    StartExport(CaptureExportSnapshot(), L"", GUID_ContainerFormatBmp, false, 0, 0, true);
 
-    wil::unique_cotaskmem_string localAppDataPath;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_NO_PACKAGE_REDIRECTION,
-        nullptr, localAppDataPath.put()))) {
-        MessageBoxW(m_ctx.hWnd, L"Could not get AppData path.", L"Set Wallpaper", MB_ICONERROR);
-        return;
-    }
-
-    std::wstring wallpaperDir = localAppDataPath.get();
-    wchar_t packageFamilyName[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
-    UINT32 packageFamilyNameLength = ARRAYSIZE(packageFamilyName);
-    const LONG packageResult = GetCurrentPackageFamilyName(&packageFamilyNameLength, packageFamilyName);
-    if (packageResult == ERROR_SUCCESS) {
-        // Explorer needs the on-disk path, outside the package's virtualized AppData view.
-        wallpaperDir += std::wstring(L"\\Packages\\") + packageFamilyName + L"\\LocalState";
-    }
-    else if (packageResult == APPMODEL_ERROR_NO_PACKAGE) {
-        wallpaperDir += L"\\MinimalImageViewer";
-    }
-    else {
-        MessageBoxW(m_ctx.hWnd, L"Could not determine the wallpaper folder.", L"Set Wallpaper", MB_ICONERROR);
-        return;
-    }
-    if (!CreateDirectoryW(wallpaperDir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
-        MessageBoxW(m_ctx.hWnd, L"Could not create the wallpaper folder.", L"Set Wallpaper", MB_ICONERROR);
-        return;
-    }
-
-    std::wstring wallpaperPath = wallpaperDir + L"\\wallpaper.bmp";
-    HRESULT hr = EncodeAndSaveImage(source, wallpaperPath, GUID_ContainerFormatBmp);
-    if (FAILED(hr)) {
-        MessageBoxW(m_ctx.hWnd, L"Failed to export image for wallpaper.", L"Set Wallpaper", MB_ICONERROR);
-        return;
-    }
-
-    if (SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (void*)wallpaperPath.c_str(), SPIF_SENDCHANGE | SPIF_UPDATEINIFILE)) {
-        MessageBoxW(m_ctx.hWnd, L"Wallpaper set successfully.", L"Set Wallpaper", MB_OK | MB_ICONINFORMATION);
-    }
-    else {
-        MessageBoxW(m_ctx.hWnd, L"Failed to set wallpaper.", L"Set Wallpaper", MB_ICONERROR);
-    }
 }
 
 void ViewerApp::RegisterFileAssociations() {

@@ -166,6 +166,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
 
     fullscreen = getInt(L"Settings", L"StartFullScreen", 0) == 1;
     m_ctx.borderless = getInt(L"Settings", L"Borderless", 0) == 1;
+    m_ctx.showToolbar = getInt(L"Settings", L"ShowToolbar", 0) == 1;
     m_ctx.alwaysOnTop = getInt(L"Settings", L"AlwaysOnTop", 0) == 1;
     m_ctx.smoothScaling = getInt(L"Settings", L"SmoothScaling", 1) == 1;
     m_ctx.enableFadeAnimation = getInt(L"Settings", L"EnableFadeAnimation", 1) == 1;
@@ -235,6 +236,7 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
         };
 
     writeInt(L"Settings", L"StartFullScreen", fullscreen ? 1 : 0);
+    writeInt(L"Settings", L"ShowToolbar", m_ctx.showToolbar ? 1 : 0);
     writeInt(L"Settings", L"AlwaysOnTop", alwaysOnTop ? 1 : 0);
     writeInt(L"Settings", L"SmoothScaling", m_ctx.smoothScaling ? 1 : 0);
     writeInt(L"Settings", L"EnableFadeAnimation", m_ctx.enableFadeAnimation ? 1 : 0);

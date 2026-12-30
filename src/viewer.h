@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <new>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
@@ -34,6 +35,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <mutex>
+#include <memory>
 #include <atomic>
 #include <chrono>
 #include <wrl/client.h>
@@ -60,18 +62,16 @@ using Microsoft::WRL::ComPtr;
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "dxguid.lib")
-#pragma comment(lib, "winmm.lib")
-#include <timeapi.h>
 
 // Shared by the Open dialog, folder navigation, and RAW load error handling.
 #define CAMERA_RAW_FILE_PATTERNS \
     L"*.cr2;*.cr3;*.crw;*.nef;*.nrw;*.dng;*.arw;*.sr2;*.srf;*.orf;*.rw2;*.raf;*.pef;*.srw;*.rwl"
 
 constexpr UINT WM_APP_IMAGE_LOADED = (WM_APP + 1);
-constexpr UINT WM_APP_IMAGE_LOAD_FAILED = (WM_APP + 2);
 constexpr UINT WM_APP_IMAGE_READY = (WM_APP + 7);
 constexpr UINT WM_APP_DIR_READY = (WM_APP + 8);
 constexpr UINT WM_APP_HIGH_RES_READY = (WM_APP + 9);
+constexpr UINT WM_APP_IO_READY = (WM_APP + 11);
 constexpr UINT WM_APP_PNG_SAVE_FAILED = (WM_APP + 10);
 
 constexpr UINT ANIMATION_TIMER_ID = 1;
@@ -81,6 +81,7 @@ constexpr UINT NAV_DEBOUNCE_TIMER_ID = 6;
 constexpr UINT KEYBINDING_TIMER_ID = 7;
 constexpr UINT SLIDESHOW_TIMER_ID = 8;
 constexpr UINT PASTE_RETRY_TIMER_ID = 9;
+constexpr UINT ANIMATION_COMPOSE_TIMER_ID = 10;
 
 enum class BackgroundColor {
     Grey = 0,
@@ -149,6 +150,37 @@ public:
     std::wstring lensModel = L"N/A";
 };
 
+// Jobs own their inputs and this mailbox; they never retain the window or app object.
+struct ImageIoResult {
+    HRESULT hr = E_FAIL;
+    int sequence = 0;
+    std::wstring path;
+    FILETIME writeTime{};
+    bool changed = false;
+    ImageProperties properties;
+    bool wallpaper = false;
+    bool loadExport = false;
+    UINT percentage = 0;
+};
+struct ImageIoState {
+    std::mutex mutex;
+    HWND window = nullptr;
+    std::optional<ImageIoResult> results[3]; // metadata, refresh, export
+};
+struct ExportSnapshot {
+    ComPtr<IWICBitmapSource> source;
+    std::shared_ptr<BYTE[]> bytes;
+    DWORD byteCount = 0;
+    bool fullResolutionCrop = false;
+    bool independentDecode = false;
+    UINT sourceWidth = 0, sourceHeight = 0;
+    std::optional<WICRect> crop;
+    int rotation = 0;
+    bool flip = false;
+    int sequence = 0;
+    std::wstring originalPath;
+};
+
 // Skip zero-initialization
 struct FastByteBuffer {
     std::shared_ptr<BYTE[]> ptr;
@@ -182,6 +214,10 @@ struct FastByteBuffer {
     }
 };
 
+// The returned stream shares ownership of the allocation without copying it.
+HRESULT CreateOwnedMemoryStream(IWICImagingFactory* factory, std::shared_ptr<BYTE[]> bytes,
+    DWORD size, IStream** stream);
+
 struct AppContext {
     HINSTANCE hInst = nullptr;
     HWND hWnd = nullptr;
@@ -193,19 +229,26 @@ struct AppContext {
     ComPtr<ID2D1Bitmap> d2dBitmap = nullptr;
     int pendingNavIndex = -1;
     ULONGLONG pasteRetryUntil = 0;
+    FastByteBuffer rawFileData;
     ComPtr<IWICBitmapSource> wicConverter = nullptr;
     ComPtr<IWICBitmapSource> wicConverterOriginal = nullptr;
-    FastByteBuffer rawFileData;
-    FastByteBuffer stagedRawFileData;
-    ComPtr<IWICStream> wicStream;
-    ComPtr<IWICStream> stagedWicStream;
-    ComPtr<ID2D1ImageSourceFromWic> highResImageSource = nullptr;
+    ComPtr<IStream> wicStream;
+    ComPtr<ID2D1Bitmap1> detailBitmap;
+    WICRect detailRect{};
+    bool detailFailed = false;
+    struct DetailDecode {
+        std::mutex mutex;
+        HWND notifyWindow = nullptr;
+        int sequence = 0;
+        WICRect region{};
+        std::unique_ptr<BYTE[]> pixels;
+        bool ready = false;
+    };
+    std::shared_ptr<DetailDecode> detailDecode;
     UINT originalWidth = 0;
     UINT originalHeight = 0;
     bool isDownscaled = false;
     float downscaleRatio = 1.0f;
-    float stagedDownscaleRatio = 1.0f;
-    bool stagedDownscaled = false;
     ComPtr<IDWriteTextFormat> textFormat = nullptr;
     ComPtr<ID2D1SolidColorBrush> textBrush = nullptr;
     ComPtr<ID2D1BitmapBrush> checkerboardBrush = nullptr;
@@ -221,6 +264,7 @@ struct AppContext {
     int readingStepPercent = 90;
     bool isFullScreen = false;
     bool borderless = false;
+    bool showToolbar = false;
     LONG savedStyle = 0;
     WINDOWPLACEMENT windowPlacement = { sizeof(WINDOWPLACEMENT) };
     std::wstring currentFilePathOverride;
@@ -255,35 +299,14 @@ struct AppContext {
     GUID originalContainerFormat = {};
     bool startAtEnd = false;
 
- 
-    std::vector<std::vector<BYTE>> stagedFrames;
-    std::vector<UINT> stagedDelays;
-    UINT stagedWidth = 0;
-    UINT stagedHeight = 0;
-    UINT stagedBitsPerPixel = 0;
-    UINT stagedOrientation = 1;
-    ComPtr<IWICFormatConverter> stagedStaticConverter; // Fast static 
-
     std::vector<std::wstring> stagedImageFiles;
-    int stagedFoundIndex = -1;
+    std::atomic<int> directoryScanId{ 0 };
+    std::atomic<bool> directoryScanPending{ false };
+    int stagedDirectoryScanId = -1;
 
-    // Preloading
-    ComPtr<IWICFormatConverter> preloadedNextConverter;
-    ComPtr<IWICFormatConverter> preloadedPrevConverter;
-    GUID preloadedNextFormat = {};
-    GUID preloadedPrevFormat = {};
-    std::wstring preloadedNextPath;
-    std::wstring preloadedPrevPath;
-
-    // SVG State
     bool isSvg = false;
-    ComPtr<ID2D1SvgDocument> svgDocument = nullptr;
     FastByteBuffer svgData;
-    FastByteBuffer stagedSvgData;
-    UINT preloadedNextOrientation = 1;
-    UINT preloadedPrevOrientation = 1;
-    std::atomic<bool> cancelPreloading{ false };
-    std::recursive_mutex preloadMutex{};
+    ComPtr<ID2D1SvgDocument> svgDocument = nullptr;
 
     HWND hPropsWnd = nullptr;
 
@@ -296,15 +319,49 @@ struct AppContext {
         UINT height = 0;
     };
 
+    enum class ImageLoadStatus { Failed, Ready, CodecHelp, HdrTooLarge, JobFailed };
+    std::atomic<int> failedImageLoadSequence{ -1 };
+
+    struct ImageLoadRequest {
+        int sequence;
+        std::wstring path;
+    };
+
+    struct ImageLoadResult {
+        int sequence = 0;
+        // The WIC stream and converter can reference these bytes.
+        FastByteBuffer rawData;
+        FastByteBuffer svgData;
+        ComPtr<IStream> stream;
+        ComPtr<IWICBitmapSource> converter;
+        std::vector<AnimationFrameMetadata> frames;
+        std::vector<UINT> delays;
+        GUID containerFormat = {};
+        UINT width = 0;
+        UINT height = 0;
+        UINT bitsPerPixel = 0;
+        WIN32_FILE_ATTRIBUTE_DATA attributes{};
+        double dpiX = 0, dpiY = 0;
+        UINT orientation = 1;
+        bool downscaled = false;
+        float downscaleRatio = 1.0f;
+    };
+
+    // Protected by wicMutex. The worker takes only the latest pending request.
+    bool imageLoadWorkerActive = false;
+    std::optional<ImageLoadRequest> pendingImageLoad;
+    std::optional<ImageLoadResult> completedImageLoad;
+
     // Animation State
     bool isAnimated = false;
     bool isAnimationPaused = false;
     std::chrono::steady_clock::time_point animationDeadline{};
-    std::vector<ComPtr<ID2D1Bitmap>> animationD2DBitmaps;
+    ComPtr<ID2D1Bitmap> animationD2DBitmap;
     std::vector<AnimationFrameMetadata> animationFrameMetadata;
-    std::vector<AnimationFrameMetadata> stagedFrameMetadata;
     std::vector<BYTE> animationCanvas;
     std::vector<BYTE> animationCanvasPrev;
+    std::vector<BYTE> animationScratch;
+    bool animationCompositePending = false;
     int lastCompositedFrame = -1;
     ComPtr<IWICBitmapDecoder> animationDecoder;
     ComPtr<IWICBitmapSource> currentAnimatedConverter;
@@ -348,6 +405,41 @@ struct AppContext {
     bool wheelNavigatesImages = false;
     bool showResizePercentage = false;
     FILETIME lastWriteTime = { 0 };
+    WIN32_FILE_ATTRIBUTE_DATA imageAttributes{};
+    ImageProperties imageProperties;
+    int metadataRequestedSequence = -1;
+    std::shared_ptr<ImageIoState> ioState = std::make_shared<ImageIoState>();
+    bool ioBusy[3]{};
+
+    template<class Func> bool RunIoTask(int kind, Func&& work) {
+        if (ioBusy[kind]) return false;
+        auto state = ioState;
+        { std::lock_guard lock(state->mutex); state->window = hWnd; }
+        auto task = [state, kind, job = std::forward<Func>(work)]() mutable {
+            ImageIoResult result;
+            const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (SUCCEEDED(hr)) {
+                wil::unique_couninitialize_call cleanup;
+                try { result = job(); }
+                catch (const std::bad_alloc&) { result.hr = E_OUTOFMEMORY; }
+                catch (...) { result.hr = E_FAIL; }
+            } else result.hr = hr;
+            std::lock_guard lock(state->mutex);
+            if (state->window) {
+                state->results[kind] = std::move(result);
+                PostMessageW(state->window, WM_APP_IO_READY, 0, 0);
+            }
+        };
+        using Task = decltype(task);
+        auto* pending = new (std::nothrow) Task(std::move(task));
+        if (!pending) return false;
+        if (!TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE, void* context) {
+            std::unique_ptr<Task> owned(static_cast<Task*>(context));
+            (*owned)();
+        }, pending, nullptr)) { delete pending; return false; }
+        ioBusy[kind] = true;
+        return true;
+    }
     bool preserveView = false;
     WORD hotkeys[Act_Count]{};
     std::vector<WORD> bindingOverrides[Act_Count];
@@ -357,34 +449,47 @@ struct AppContext {
     std::atomic<int> activeBackgroundThreads{ 0 };
     std::atomic<bool> isShuttingDown{ false };
 
-    template <typename Func>
-    void RunBackgroundTask(Func&& task) {
-        activeBackgroundThreads++;
-
-        // Wrap for hutdown checks
-        auto wrapper = [this, t = std::forward<Func>(task)]() mutable {
-            if (!isShuttingDown) {
-                t();
+    // Failure handlers also run for rejected submissions and shutdown cancellation.
+    // They must not throw, and may run on either the submitting or worker thread.
+    template <typename Func, typename Failure>
+    bool RunBackgroundTask(Func&& task, Failure&& onFailure) {
+        auto wrapper = [this, t = std::forward<Func>(task),
+            fail = std::forward<Failure>(onFailure)](HRESULT hr) mutable noexcept {
+            if (isShuttingDown) hr = E_ABORT;
+            if (SUCCEEDED(hr)) {
+                try { t(); }
+                catch (const std::bad_alloc&) { hr = E_OUTOFMEMORY; }
+                catch (...) { hr = E_FAIL; }
             }
-            activeBackgroundThreads--;
-            };
+            if (FAILED(hr)) fail(hr);
+        };
 
-        using WrapperType = decltype(wrapper);
-        auto* pTask = new WrapperType(std::move(wrapper));
+        struct Work { AppContext* owner; decltype(wrapper) run; };
+        auto* pTask = new (std::nothrow) Work{ this, std::move(wrapper) };
+        if (!pTask) {
+            wrapper(E_OUTOFMEMORY);
+            return false;
+        }
 
-        // Callback for Thread Pool API
-        auto callback = [](PTP_CALLBACK_INSTANCE, PVOID context) {
-            auto* pFunc = static_cast<WrapperType*>(context);
-            (*pFunc)();
-            delete pFunc;
-            };
+        // Decrement last: shutdown must also wait for captured resources to die.
+        auto callback = [](PTP_CALLBACK_INSTANCE, PVOID context) noexcept {
+            auto* pending = static_cast<Work*>(context);
+            auto* owner = pending->owner;
+            auto finished = wil::scope_exit([owner] { --owner->activeBackgroundThreads; });
+            std::unique_ptr<Work> owned(pending);
+            owned->run(S_OK);
+        };
 
         // Windows Thread Pool
+        activeBackgroundThreads++;
         if (!TrySubmitThreadpoolCallback(callback, pTask, nullptr)) {
-            // Fallback 
+            const DWORD error = GetLastError();
+            pTask->run(error ? HRESULT_FROM_WIN32(error) : E_FAIL);
             delete pTask;
             activeBackgroundThreads--;
+            return false;
         }
+        return true;
     }
 };
 
@@ -410,12 +515,18 @@ public:
     void OpenFileAction();
     void LoadImageFromFile(const std::wstring& filePath, bool startAtEnd = false);
     void FinalizeImageLoad(bool success, int foundIndex);
-    void OnImageReady(bool success, int seqId);
-    void OnDirReady(int seqId);
+    void OnImageReady(AppContext::ImageLoadStatus status, int seqId);
+    void InvalidateImageLoad();
+    void FailImageLoadWorker() noexcept;
+    void ResetFileImage();
+    void RequestDetail(WICRect region, const WICRect& visible);
+    void FinishDetailDecode();
+    void UpdateDetail(const D2D1::Matrix3x2F& transform, D2D1_SIZE_F viewport);
+    void OnDirReady(int scanId);
+    void StartDirectoryScan();
     void CleanupLoadingThread();
-    void CleanupPreloadingThreads();
-    void StartPreloading();
-    std::vector<std::wstring> ScanDirectory(const std::wstring& directoryPath, int seqId);
+    std::vector<std::wstring> ScanDirectory(const std::wstring& directoryPath,
+        int scanId, SortCriteria criteria, bool ascending);
     void SaveImage();
     void SaveImageAs();
     void ResizeImageAction();
@@ -458,6 +569,11 @@ public:
     void FlipImage();
     bool GetCurrentImageSize(UINT* width, UINT* height);
     ImageProperties GetCurrentOsdProperties();
+    void OnIoReady();
+    void ProbeAutoRefresh();
+    ExportSnapshot CaptureExportSnapshot(const WICRect* crop = nullptr);
+    bool StartExport(ExportSnapshot snapshot, const std::wstring& path, const GUID& format,
+        bool loadExport, UINT width = 0, UINT height = 0, bool wallpaper = false, UINT percentage = 0);
     void UpdateTitleBarTheme(HWND hWnd, BackgroundColor bgColor);
     bool ReadSingleInstanceSetting() const;
     void WriteSingleInstanceSetting(bool enabled);
@@ -471,10 +587,16 @@ public:
     static INT_PTR CALLBACK ZoomDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static LRESULT CALLBACK PropsWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
+    // A null result with animationCompositePending set requires another batch after yielding.
     ComPtr<IWICBitmapSource> GetCompositedAnimationFrame(UINT targetIndex);
 
 private:
+    void RunImageLoadWorker();
+    AppContext::ImageLoadStatus DecodeImage(const AppContext::ImageLoadRequest& request, AppContext::ImageLoadResult& result);
+
     AppContext m_ctx;
+    HWND m_toolbar = nullptr;
+    wil::unique_hfont m_toolbarIconFont;
 
 public:
     AppContext& GetContext() { return m_ctx; }
@@ -487,12 +609,13 @@ private:
     void NavigateImage(int direction, bool allowWrap);
     void UpdateAcceleratorTable();
     void OnContextMenu(HWND hWnd, POINT pt, bool cropMenu = false);
+    void UpdateToolbar(bool updateDpi = false);
 
     // Drawing Helpers
     void DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomInset);
 
     // Edit Helpers
-    inline ComPtr<IWICFormatConverter> ConvertToFormat(
+    static ComPtr<IWICFormatConverter> ConvertToFormat(
         IWICImagingFactory* pFactory,
         IWICBitmapSource* pSource,
         REFWICPixelFormatGUID format = GUID_WICPixelFormat32bppPBGRA,
@@ -516,9 +639,9 @@ private:
         return nullptr;
     }
 
+    static HRESULT EncodeImage(IWICImagingFactory* factory, ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
     HRESULT EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
     ComPtr<IWICBitmapSource> GetSaveSource(const WICRect* crop = nullptr);
-    bool SaveImageWithResize(const std::wstring& filePath, const GUID& containerFormat, UINT newWidth, UINT newHeight);
     ComPtr<IWICBitmapSource> ApplyTransform(ComPtr<IWICBitmapSource> source);
 
     // IO Helpers

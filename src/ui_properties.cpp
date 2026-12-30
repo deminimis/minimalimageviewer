@@ -30,9 +30,9 @@ static std::wstring FormatFileSize(const LARGE_INTEGER& fileSize) {
 }
 
 ImageProperties ViewerApp::GetCurrentOsdProperties() {
-    ImageProperties pProps = {};
+    ImageProperties pProps = m_ctx.imageProperties;
     if (m_ctx.loadingFilePath.empty() || m_ctx.loadingFilePath == L"Clipboard Image") {
-        return pProps;
+        return {};
     }
 
     pProps.filePath = m_ctx.loadingFilePath;
@@ -58,8 +58,8 @@ ImageProperties ViewerApp::GetCurrentOsdProperties() {
         pProps.dimensions = std::format(L"{} x {} pixels", w, h);
     }
 
-    WIN32_FILE_ATTRIBUTE_DATA fad = {};
-    if (GetFileAttributesExW(pProps.filePath.c_str(), GetFileExInfoStandard, &fad)) {
+    const auto& fad = m_ctx.imageAttributes;
+    if (fad.dwFileAttributes) {
         LARGE_INTEGER fs; fs.HighPart = fad.nFileSizeHigh; fs.LowPart = fad.nFileSizeLow;
         pProps.fileSize = FormatFileSize(fs);
         pProps.createdDate = FormatFileTime(fad.ftCreationTime);
@@ -74,42 +74,43 @@ ImageProperties ViewerApp::GetCurrentOsdProperties() {
         pProps.attributes = L"N/A";
     }
 
-    ComPtr<IWICBitmapDecoder> decoder;
-    if (SUCCEEDED(CreateDecoderFromFile(pProps.filePath.c_str(), &decoder))) {
-        ComPtr<IWICBitmapFrameDecode> frame;
-        if (SUCCEEDED(decoder->GetFrame(0, &frame))) {
-            if (const UINT bits = GetBitsPerPixel(frame.Get(), m_ctx.wicFactory.Get())) {
-                pProps.bitDepth = std::format(L"{}-bit", bits);
-            }
-            double dpiX, dpiY;
-            if (SUCCEEDED(frame->GetResolution(&dpiX, &dpiY))) {
-                pProps.dpi = std::format(L"{} x {} DPI", static_cast<int>(dpiX + 0.5), static_cast<int>(dpiY + 0.5));
-            }
-        }
-    }
+    const int sequence = m_ctx.loadSequenceId;
+    if (!m_ctx.isLoading && m_ctx.metadataRequestedSequence != sequence && !m_ctx.ioBusy[0]) {
+        const auto path = pProps.filePath;
+        if (m_ctx.RunIoTask(0, [path, sequence, properties = m_ctx.imageProperties]() mutable {
+            ImageIoResult result;
+            result.sequence = sequence;
+            result.path = path;
+            properties.filePath = path;
+            auto& pProps = properties;
+            ComPtr<IPropertyStore> pStore;
+            if (SUCCEEDED(SHGetPropertyStoreFromParsingName(pProps.filePath.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&pStore)))) {
+                auto getProp = [&](REFPROPERTYKEY key) { return GetPropertyString(pStore.Get(), key); };
 
-    ComPtr<IPropertyStore> pStore;
-    if (SUCCEEDED(SHGetPropertyStoreFromParsingName(pProps.filePath.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&pStore)))) {
-        auto getProp = [&](REFPROPERTYKEY key) { return GetPropertyString(pStore.Get(), key); };
+                pProps.dateTaken = getProp(PKEY_Photo_DateTaken);
+                pProps.orientation = getProp(PKEY_Photo_Orientation);
+                pProps.cameraMake = getProp(PKEY_Photo_CameraManufacturer);
+                pProps.cameraModel = getProp(PKEY_Photo_CameraModel);
+                pProps.fStop = getProp(PKEY_Photo_FNumber);
+                pProps.exposureTime = getProp(PKEY_Photo_ExposureTime);
+                pProps.iso = getProp(PKEY_Photo_ISOSpeed);
+                pProps.software = getProp(PKEY_SoftwareUsed);
+                pProps.focalLength = getProp(PKEY_Photo_FocalLength);
+                pProps.focalLength35mm = getProp(PKEY_Photo_FocalLengthInFilm);
+                pProps.exposureBias = getProp(PKEY_Photo_ExposureBias);
+                pProps.meteringMode = getProp(PKEY_Photo_MeteringMode);
+                pProps.flash = getProp(PKEY_Photo_Flash);
+                pProps.exposureProgram = getProp(PKEY_Photo_ExposureProgram);
+                pProps.whiteBalance = getProp(PKEY_Photo_WhiteBalance);
+                pProps.author = getProp(PKEY_Author);
+                pProps.copyright = getProp(PKEY_Copyright);
+                pProps.lensModel = getProp(PKEY_Photo_LensModel);
+            }
 
-        pProps.dateTaken = getProp(PKEY_Photo_DateTaken);
-        pProps.orientation = getProp(PKEY_Photo_Orientation);
-        pProps.cameraMake = getProp(PKEY_Photo_CameraManufacturer);
-        pProps.cameraModel = getProp(PKEY_Photo_CameraModel);
-        pProps.fStop = getProp(PKEY_Photo_FNumber);
-        pProps.exposureTime = getProp(PKEY_Photo_ExposureTime);
-        pProps.iso = getProp(PKEY_Photo_ISOSpeed);
-        pProps.software = getProp(PKEY_SoftwareUsed);
-        pProps.focalLength = getProp(PKEY_Photo_FocalLength);
-        pProps.focalLength35mm = getProp(PKEY_Photo_FocalLengthInFilm);
-        pProps.exposureBias = getProp(PKEY_Photo_ExposureBias);
-        pProps.meteringMode = getProp(PKEY_Photo_MeteringMode);
-        pProps.flash = getProp(PKEY_Photo_Flash);
-        pProps.exposureProgram = getProp(PKEY_Photo_ExposureProgram);
-        pProps.whiteBalance = getProp(PKEY_Photo_WhiteBalance);
-        pProps.author = getProp(PKEY_Author);
-        pProps.copyright = getProp(PKEY_Copyright);
-        pProps.lensModel = getProp(PKEY_Photo_LensModel);
+            result.properties = std::move(properties);
+            result.hr = S_OK;
+            return result;
+        })) m_ctx.metadataRequestedSequence = sequence;
     }
 
     return pProps;

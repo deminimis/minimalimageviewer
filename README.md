@@ -65,7 +65,7 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 
 | Feature | **Minimal Image Viewer** | **Windows Photos** | **IrfanView / XnView** |
 |--------|-------------------------|-------------------|------------------------|
-| Executable Size | **~500 KB** | ~50 MB+ | ~3–5 MB+ |
+| Executable Size | **<1 MB in the [recorded x64 build](tests/stb_decoder_review.md)** | ~50 MB+ | ~3–5 MB+ |
 | Telemetry / Network | **None** | Yes | Optional |
 | Portable | **Yes (.ini)** | No | Partial |
 | Deep Zoom | **Yes (GPU streaming)** | Limited | No |
@@ -80,6 +80,10 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 
 ## ✨ Features
 
+This README describes the current source tree, including unreleased changes. See
+[changes since v2.0.7](CHANGELOG.md) for the release overview and
+[validation notes](tests/README.md) for developer checks and measurements.
+
 ### 🖼️ Image Support 
 
 Supports a wide range of formats using WIC + custom decoders:
@@ -90,8 +94,17 @@ Supports a wide range of formats using WIC + custom decoders:
 - **Advanced Formats**:
   - **SVG (Vector rendering, GPU-accelerated)**
   - **HDR (.hdr Radiance with tone mapping from [nothings](https://github.com/nothings/stb))**
-  - **QOI ([Quite OK Image](https://github.com/phoboslab/qoi)**
-  - **TGA, PSD, PPM, PGM, PBM, PNM**
+  - **QOI ([Quite OK Image](https://github.com/phoboslab/qoi))**
+  - **TGA, PSD (composited RGB), PPM/PGM/PNM (P2, P3, P5, P6)**
+
+Standard formats use Windows codecs; bundled stb_image 2.34 is limited to TGA, PSD,
+PNM, and Radiance HDR with matching extensions and content. Softimage PIC and PBM
+(P1/P4) are not supported.
+
+Files using the built-in decoders must have matching extensions and content.
+If Windows cannot decode a standard format, MIV reports the failure rather than
+trying the bundled decoder as a repair fallback. See [format and operation
+limits](#format-and-operation-limits) for size and complexity restrictions.
 
 #### Optional Windows codecs
 
@@ -122,7 +135,7 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
 
 ### 🔍 Viewing & Navigation
 
-- Smooth zoom (`Ctrl+Mouse Wheel`, `Ctrl++` / `Ctrl+-`, or the numpad operators with `Ctrl`)
+- Smooth zoom (mouse wheel, `Ctrl++` / `Ctrl+-`, or the numpad operators with `Ctrl`)
 - Cursor-centered zooming
 - Click + drag to pan
 - Right-click and choose **View → Borderless** to hide or restore the window frame. Hold Ctrl and drag to move a borderless window.
@@ -130,15 +143,32 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
 - Actual Size (`Ctrl+NumpadMultiply`, `Ctrl+8`, or `Ctrl+Shift+8`)
 - Toggle Fit to Window and Actual Size (`Z` or middle mouse button)
 - Custom zoom dialog (`Ctrl+Alt+Z`)
-- Instant next / previous image navigation
+- Next / previous image navigation
     - Use arrow keys, customizable keys, mouse cursor on sides of screen, mouse buttons, or right click + scroll 
+    - Enable **Use mouse wheel to switch images** in Preferences to navigate with the plain wheel. Hold `Ctrl` to zoom; the wheel still zooms in crop mode.
+- Choose **Fit to Window**, **Actual Size (100%)**, or **Fit to Window (up to 100%)** as the default zoom mode in Preferences. The last option fits large images while keeping small images at their actual size.
+- Enable **Preserve zoom on resize/fullscreen** to retain the current zoom when resizing or toggling fullscreen.
+- Enable **Preserve zoom between images** to keep the chosen fit/actual-size mode or manual zoom level while browsing. Fit modes are recalculated for each image.
+- Choose **View → Show Toolbar** for previous/next image, zoom in/out, rotate clockwise, and fit buttons. The toolbar is off by default and hides when the window is too small or launched with `--no-context-menu`.
+
+#### Reading mode
+
+Choose **View → Reading Mode** to fit a page to the window width and start at its
+top. Next/previous commands (`→` / `←` by default) move through a tall page before
+changing images. Moving backward to another page starts at its bottom.
+
+While reading mode is enabled, **View → Reading Scroll Step** offers 25%, 50%,
+75%, 80%, 90%, or 100% of the window height per step; the default is 90%. Manual
+zooming suspends page stepping. Toggle Reading Mode off and on to fit the page
+again, or choose **Fit to Window** to leave reading mode. Reading mode and its
+scroll step apply to the current session.
 
 ---
 
 ### 🚀 Performance (Built for Speed)
 
-- **Asynchronous image loading** → no UI blocking  
-- **Directory preloading** → instant browsing  
+- **Asynchronous image loading** with background full-resolution detail decoding
+- **Background directory scanning** for folder navigation
 - **Deep Zoom (GPU-assisted)**:
   - Downscaled preview for huge images
   - Full resolution streamed only when needed
@@ -157,6 +187,10 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
   - Date Modified
   - File Size
 - Ascending / descending sorting
+- Natural filename order (for example, `image2` before `image10`)
+- Sorting runs in the background and retains the current image, rotation, flip, and view
+- Optional **Show Image Counter** in Preferences displays the current position and folder total independently of the OSD; enabled by default
+- Turn **Wrap around at first/last image** off in Preferences to stop at folder boundaries
 
 ---
 
@@ -169,7 +203,7 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
   - Grey (default)
   - Black
   - White
-  - Checkerboard transparency
+  - Light or dark checkerboard transparency (**Transparent** / **Transparent (Dark)**)
 - Automatic dark/light title bar
 
 ---
@@ -201,20 +235,22 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
   - Flip horizontal
   - EXIF auto-rotation on load
 
-- **Undo System**
-  - `Ctrl+Z`
-  - Memory-safe multi-step history
+- **Crop selection undo/redo**
+  - `Ctrl+Z` clears the crop selection; `Ctrl+Shift+Z` restores it
+  - These commands apply to crop selection only; rotation and flipping have no multi-step undo history
 
 ---
 
 ### 📊 Metadata & OSD
 
 - Built-in EXIF + file metadata parsing
+- The window title includes dimensions, bit depth when available, aspect ratio, file size, zoom percentage, and the current animation frame
 - Toggle OSD (`I`) showing:
   - Format, resolution, DPI
   - File size, attributes
   - Camera data (ISO, aperture, exposure)
   - Author / software
+- File details are cached; optional camera and Shell metadata arrive in the background
 
 ---
 
@@ -223,12 +259,18 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
 - Open (`Ctrl+O`) or drag & drop
 - Save (`Ctrl+S`) with atomic overwrite
 - Save As (`Ctrl+Shift+S`)
+- Save As exports PNG, JPEG, or BMP. Choose PNG to retain transparency.
 - Resize + save new file
+- Save As, Resize, and Set Wallpaper run in the background using the image and edits selected when the operation started. You can browse during encoding; completion will not navigate back if you have moved to another image. One of these exports can run at a time.
 - Delete (Recycle Bin safe delete)
+- If Windows cannot recycle a file, deletion fails with an error instead of permanently deleting it
 - Clipboard support:
   - Copy image path
   - Paste images from clipboard
+  - `Ctrl+V` accepts copied image files, bitmaps, and PNG clipboard data, with a short retry if the clipboard is busy
 - Open file location instantly
+- **Open With…** opens the Windows application picker for the current file
+- Image paths must be shorter than 260 UTF-16 code units, excluding the terminating null; this also applies to file drops and pasted files
 
 ---
 
@@ -253,6 +295,7 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
   - Fade animation toggle
   - OSD toggle
   - Default zoom mode
+- Preferences are grouped into Appearance, Navigation, and Behavior, with scrollbars when needed on small screens or at high display scaling
 
 #### Custom shortcuts
 
@@ -328,7 +371,7 @@ Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `Rotat
 - Background threads for:
   - Image decoding
   - Directory scanning
-  - Preloading images
+- Adjacent images are decoded on demand; background image preloading is disabled to limit memory use
 - UI thread synchronized via `WM_APP` messages
 
 ---
@@ -370,9 +413,10 @@ Run the portable executable from PowerShell:
 - Pass an image path on its own or use `--file PATH`. Put options before a positional image path and quote paths that contain spaces.
 - `--fullscreen` uses the viewer's existing borderless fullscreen mode. `--window-rect=X,Y,W,H` opens a borderless window at the specified position and size. `--window-position=X,Y` sizes the borderless window to the first image, fitting the window within the nearest monitor's work area. Choose one of these options per launch.
 - Rectangle values are physical desktop pixels. The primary monitor starts at `0,0`. Monitors to its left or above it can have negative coordinates.
-- `--no-context-menu` hides the viewer's context menu for that launch.
+- `--no-context-menu` hides the viewer's context menu and toolbar for that launch.
 - `--new-instance` opens a separate process even with Single Instance enabled. Fullscreen, window placement, and menu suppression also open independent processes. Independent windows skip the automatic settings save on exit.
 - `--help` writes the launch options to standard output and exits with code 0. Invalid arguments write an error to standard error and exit with code 1. Launches without a console or redirected output show a dialog.
+- With Single Instance enabled, a file launch opens a separate viewer if the existing window rejects the request or does not acknowledge it within two seconds.
 
 The Microsoft Store version registers `MinimalImageViewer.exe` as an app execution alias. Run the same commands without the leading `.\` to use the installed app.
 
@@ -384,7 +428,7 @@ The viewer uses the Windows GUI subsystem. To make Command Prompt wait and repor
 - When there is no current image folder or that folder is unavailable, **Ctrl+O** starts in `C:\` by default. To use a different folder, set `OpenFallbackDirectory=D:\` under `[Settings]` in `MIV-settings.ini`. Use an existing absolute directory. An invalid setting falls back to `C:\`. The INI is beside the portable executable or in the Store app's local data under `deminimis\MinimalImageViewer`.
 - Set `CropFilenamePattern={filename}_{area}.{ext}` under `[Settings]` to customize crop names. For example, cropping a 320×240 rectangle starting at pixel (10, 20) from `photo.jpg` suggests `photo_10-20-320x240.jpg`. The coordinates refer to the source image before rotation or flipping. PNG is the default for source formats other than PNG, JPEG, and BMP.
 
-- No registry usage
+- Settings use INI files; optional portable default-app registration writes Windows file associations
 - Fully portable between systems
 
 ---
@@ -394,6 +438,24 @@ The viewer uses the Windows GUI subsystem. To make Command Prompt wait and repor
 - Atomic saves (temp file replacement)
 - Recycle Bin deletion (recoverable)
 - Large image safeguards
+
+#### Format and operation limits
+
+Viewing a large image and exporting its pixels have separate limits. An image
+that opens with a preview or Deep Zoom may still be too large to export.
+
+| Operation or format | Limits and behavior |
+| --- | --- |
+| Image files | Up to 1 GiB of compressed file data for raster images; SVG has the smaller limit below. Individual decoders impose additional pixel limits. |
+| Clipboard images | Up to 16,777,216 decoded pixels at 32 bits per pixel; PNG clipboard data also has a 16 MiB compressed limit. Higher bit depths reduce the pixel allowance. |
+| Save/resize/export | At most 67,108,864 pixels (256 MiB at 32 bits per pixel) per pixel buffer. Background exports also enforce an aggregate processing budget; source dimensions, bit depth, and intermediate stages can make the effective limit lower. Even a small crop or resize can fail if its full-resolution source exceeds the budget. |
+| SVG | Up to 10 MiB, with limits on document depth, elements, attributes, text, and embedded raster data. Embedded images must be single-frame PNG or JPEG data URLs. External resources, `use`, `clipPath`, and fragment `href` inheritance are rejected; local gradient paint URLs are supported. |
+| GIF | Up to 64 MiB compressed and 4,096 frames, with additional canvas and aggregate decoded-pixel budgets. Long or large animations can be rejected below the frame limit. |
+| Radiance HDR | Up to 40,000,000 source pixels, tone-mapped for display. Scanline decoding reduces temporary memory use. |
+
+Over-budget exports leave an existing destination intact. These budgets do not
+describe total process memory or codec scratch space. See the
+[operation-budget notes](tests/operation_limits.md) for exact accounting.
 
 
 ---

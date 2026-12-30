@@ -1,10 +1,68 @@
 ﻿#include "viewer.h"
 #include "exif_utils.h"
 #include <string>
+#include <string_view>
 #include <stdio.h>
 #include <commctrl.h>
 
 #pragma comment(lib, "comctl32.lib")
+
+static constexpr struct {
+    int command;
+    StrId label;
+    wchar_t icon;
+} ToolbarActions[] = {
+    { IDM_PREV_IMG, StrId::PrevImage, L'\uE72B' },
+    { IDM_NEXT_IMG, StrId::NextImage, L'\uE72A' },
+    { IDM_ZOOM_IN, StrId::ZoomIn, L'\uE8A3' },
+    { IDM_ZOOM_OUT, StrId::ZoomOut, L'\uE71F' },
+    { IDM_ROTATE_CW, StrId::RotateCW, L'\uE7AD' },
+    { IDM_FIT_TO_WINDOW, StrId::FitToWindow, L'\uE9A6' },
+};
+
+void ViewerApp::UpdateToolbar(bool updateDpi) {
+    const bool enabled = m_ctx.showToolbar && !m_ctx.hideContextMenu;
+    if (m_toolbar && (!enabled || updateDpi)) {
+        DestroyWindow(m_toolbar);
+        m_toolbar = nullptr;
+        m_toolbarIconFont.reset();
+    }
+    if (!enabled) return;
+
+    const UINT dpi = GetDpiForWindow(m_ctx.hWnd);
+    const int margin = MulDiv(8, dpi, 96);
+    if (!m_toolbar) {
+        INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_BAR_CLASSES };
+        if (!InitCommonControlsEx(&controls)) return;
+        m_toolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, Tr(StrId::ShowToolbar),
+            WS_CHILD | WS_BORDER | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS |
+            CCS_NOPARENTALIGN | CCS_NORESIZE | CCS_NODIVIDER,
+            0, 0, 0, 0, m_ctx.hWnd, nullptr, m_ctx.hInst, nullptr);
+        if (!m_toolbar) return;
+
+        m_toolbarIconFont.reset(CreateFontW(-MulDiv(16, dpi, 96), 0, 0, 0, FW_NORMAL,
+            FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe MDL2 Assets"));
+        SendMessageW(m_toolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+        SendMessageW(m_toolbar, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS);
+        SendMessageW(m_toolbar, TB_SETMAXTEXTROWS, 0, 0);
+        SendMessageW(m_toolbar, TB_SETBITMAPSIZE, 0, MAKELPARAM(MulDiv(28, dpi, 96), MulDiv(26, dpi, 96)));
+        for (const auto& action : ToolbarActions) {
+            TBBUTTON button{ I_IMAGENONE, action.command, TBSTATE_ENABLED, BTNS_BUTTON,
+                {}, 0, reinterpret_cast<INT_PTR>(Tr(action.label)) };
+            SendMessageW(m_toolbar, TB_ADDBUTTONSW, 1, reinterpret_cast<LPARAM>(&button));
+        }
+    }
+
+    SIZE size{};
+    SendMessageW(m_toolbar, TB_GETMAXSIZE, 0, reinterpret_cast<LPARAM>(&size));
+    size.cx += 2 * GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+    size.cy += 2 * GetSystemMetricsForDpi(SM_CYBORDER, dpi);
+    RECT client{};
+    GetClientRect(m_ctx.hWnd, &client);
+    const bool fits = size.cx <= client.right && size.cy + margin <= client.bottom;
+    SetWindowPos(m_toolbar, nullptr, (client.right - size.cx) / 2, margin, size.cx, size.cy,
+        SWP_NOZORDER | SWP_NOACTIVATE | (fits ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+}
 
 static constexpr struct {
     const wchar_t* label;
@@ -26,7 +84,7 @@ static SIZE CropRatioInSource(SIZE ratio, int rotation) {
 }
 
 void ViewerApp::StartAnimationTimer() {
-    if (!m_ctx.isAnimated || m_ctx.isAnimationPaused || m_ctx.animationFrameDelays.empty() ||
+    if (!m_ctx.isAnimated || m_ctx.isAnimationPaused || m_ctx.animationCompositePending || m_ctx.animationFrameDelays.empty() ||
         m_ctx.isLoading || IsIconic(m_ctx.hWnd)) return;
 
     m_ctx.animationDeadline = std::chrono::steady_clock::now() +
@@ -147,6 +205,10 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_ZOOM_200:      SetZoomLevel(2.0f); break;
     case IDM_ZOOM_300:      SetZoomLevel(3.0f); break;
     case IDM_FIT_TO_WINDOW: FitImageToWindow(); break;
+    case IDM_SHOW_TOOLBAR:
+        m_ctx.showToolbar = !m_ctx.showToolbar;
+        UpdateToolbar();
+        break;
     case IDM_TOGGLE_ZOOM:
         if (!m_ctx.readingFit && (m_ctx.zoomMode == ZoomMode::Fit || m_ctx.zoomMode == ZoomMode::Adaptive)) {
             SetActualSize();
@@ -306,20 +368,12 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_SORT_BY_SIZE_ASC:
     case IDM_SORT_BY_SIZE_DESC:
     {
-        std::wstring currentFile;
-        if (m_ctx.currentImageIndex >= 0 && m_ctx.currentImageIndex < static_cast<int>(m_ctx.imageFiles.size())) {
-            currentFile = m_ctx.imageFiles[m_ctx.currentImageIndex];
-        }
-
         m_ctx.isSortAscending = (cmd == IDM_SORT_BY_NAME_ASC || cmd == IDM_SORT_BY_DATE_ASC || cmd == IDM_SORT_BY_SIZE_ASC);
         if (cmd == IDM_SORT_BY_NAME_ASC || cmd == IDM_SORT_BY_NAME_DESC) m_ctx.currentSortCriteria = SortCriteria::ByName;
         else if (cmd == IDM_SORT_BY_DATE_ASC || cmd == IDM_SORT_BY_DATE_DESC) m_ctx.currentSortCriteria = SortCriteria::ByDateModified;
         else m_ctx.currentSortCriteria = SortCriteria::ByFileSize;
 
-        if (!m_ctx.currentDirectory.empty()) {
-            m_ctx.imageFiles.clear();
-            LoadImageFromFile(currentFile);
-        }
+        StartDirectoryScan();
         break;
     }
     }
@@ -429,6 +483,8 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
         AppendMenuW(hViewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hReadingStep), L"Reading Scroll Step");
     }
     AppendMenuW(hViewMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hViewMenu, MF_STRING | (m_ctx.showToolbar ? MF_CHECKED : MF_UNCHECKED),
+        IDM_SHOW_TOOLBAR, Tr(StrId::ShowToolbar));
     addAction(hViewMenu, IDM_FULLSCREEN, Act_Fullscreen, Tr(StrId::FullScreen));
     const bool hasWindowFrame = (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
     AppendMenuW(hViewMenu, MF_STRING | (hasWindowFrame ? MF_ENABLED : MF_GRAYED) |
@@ -500,30 +556,30 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             return 0;
         }
         return DefWindowProc(hWnd, message, wParam, lParam);
+    case WM_APP_IO_READY:
+        OnIoReady();
+        break;
     case WM_APP_IMAGE_READY:
-        OnImageReady(wParam != 0, (int)lParam);
+        OnImageReady(static_cast<AppContext::ImageLoadStatus>(wParam), static_cast<int>(lParam));
+        break;
+    case WM_APP_HIGH_RES_READY:
+        FinishDetailDecode();
+        InvalidateRect(hWnd, nullptr, FALSE);
         break;
     case WM_APP_DIR_READY:
-        OnDirReady((int)lParam);
+        if (wParam) {
+            if (m_ctx.directoryScanId == static_cast<int>(lParam)) {
+                MessageBoxW(hWnd, L"Could not read the folder. There may not be enough memory or system resources.",
+                    L"Folder Error", MB_OK | MB_ICONERROR);
+            }
+        } else OnDirReady((int)lParam);
         break;
     case WM_APP_IMAGE_LOADED:
         FinalizeImageLoad(true, static_cast<int>(wParam));
         break;
     case WM_APP_PNG_SAVE_FAILED:
-        MessageBoxW(hWnd, L"Could not save the PNG copy. Check that the destination is writable or choose a different filename.",
+        MessageBoxW(hWnd, L"Could not save the image. Check available memory and that the destination is writable, or choose a different filename.",
             L"Save Error", MB_OK | MB_ICONERROR);
-        break;
-    case WM_APP_IMAGE_LOAD_FAILED:
-        if (lParam != 0 && m_ctx.loadSequenceId != static_cast<int>(lParam)) break;
-        FinalizeImageLoad(false, -1);
-        if (lParam != 0 && PathMatchSpecW(m_ctx.loadingFilePath.c_str(), CAMERA_RAW_FILE_PATTERNS)) {
-            if (MessageBoxW(hWnd,
-                L"Could not open this camera RAW file. Try installing or updating Microsoft's Raw Image Extension. "
-                L"Support depends on the camera model and RAW settings.\n\nOpen Raw Image Extension in the Microsoft Store?",
-                L"RAW Image Codec Help", MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-                ShellExecuteW(nullptr, L"open", L"ms-windows-store://pdp/?ProductId=9NCTDW2W1BH8", nullptr, nullptr, SW_SHOW);
-            }
-        }
         break;
 
     case WM_TIMER:
@@ -543,25 +599,28 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             }
 
             m_ctx.currentAnimationFrame = (m_ctx.currentAnimationFrame + 1) % m_ctx.animationFrameDelays.size();
+            UpdateViewToCurrentFrame();
+            if (m_ctx.animationCompositePending || m_ctx.isAnimationPaused) break;
+
             const auto delay = milliseconds(m_ctx.animationFrameDelays[m_ctx.currentAnimationFrame]);
-            // Keep deadlines aligned through timer jitter. Reset after a long stall.
-            constexpr auto maxLateness = milliseconds(100);
-            if (now - m_ctx.animationDeadline >= maxLateness) {
-                m_ctx.animationDeadline = now;
-            }
             m_ctx.animationDeadline += delay;
+            // Slow decoding must not create a run of overdue playback callbacks.
+            const auto completed = steady_clock::now();
+            if (m_ctx.animationDeadline <= completed) {
+                m_ctx.animationDeadline = completed + delay;
+            }
             ScheduleAnimationFrame();
-
-            m_ctx.currentAnimatedConverter = GetCompositedAnimationFrame(m_ctx.currentAnimationFrame);
-            m_ctx.wicConverterOriginal = m_ctx.currentAnimatedConverter;
-            m_ctx.wicConverter = m_ctx.currentAnimatedConverter;
-            m_ctx.d2dBitmap = nullptr; // Force D2D recreation
-
-            UpdateWindowTitle();
-            InvalidateRect(hWnd, nullptr, FALSE);
+        }
+        else if (wParam == ANIMATION_COMPOSE_TIMER_ID) {
+            KillTimer(hWnd, ANIMATION_COMPOSE_TIMER_ID);
+            if (m_ctx.animationCompositePending && !m_ctx.isLoading) UpdateViewToCurrentFrame();
         }
         else if (wParam == LOADING_TIMER_ID) {
-            KillTimer(m_ctx.hWnd, LOADING_TIMER_ID);
+            const int failedSequence = m_ctx.failedImageLoadSequence.exchange(-1);
+            if (failedSequence != -1) {
+                OnImageReady(AppContext::ImageLoadStatus::JobFailed, failedSequence);
+            }
+            if (!m_ctx.isLoading) KillTimer(m_ctx.hWnd, LOADING_TIMER_ID);
             if (m_ctx.isLoading) {
                 InvalidateRect(hWnd, nullptr, FALSE);
             }
@@ -583,22 +642,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         
         else if (wParam == AUTO_REFRESH_TIMER_ID) {
-            if (m_ctx.isAutoRefresh && !m_ctx.isLoading && !m_ctx.imageFiles.empty() && m_ctx.currentImageIndex >= 0) {
-                const std::wstring& currentFile = m_ctx.imageFiles[m_ctx.currentImageIndex];
-                WIN32_FILE_ATTRIBUTE_DATA fad;
-                if (GetFileAttributesExW(currentFile.c_str(), GetFileExInfoStandard, &fad)) {
-                    if (CompareFileTime(&fad.ftLastWriteTime, &m_ctx.lastWriteTime) > 0) {
-                        // verify file is not locked
-                        HANDLE hFile = CreateFileW(currentFile.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-                        if (hFile != INVALID_HANDLE_VALUE) {
-                            CloseHandle(hFile);
-                            m_ctx.preserveView = true;
-                            m_ctx.imageFiles.clear(); // force directory rescan
-                            LoadImageFromFile(currentFile);
-                        }
-                    }
-                }
-            }
+            ProbeAutoRefresh();
         }
         break;
     case WM_DPICHANGED: {
@@ -635,6 +679,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             }
         }
 
+        if (m_toolbar) UpdateToolbar(true);
         InvalidateRect(hWnd, nullptr, FALSE);
         return 0;
     }
@@ -646,6 +691,41 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     case WM_COMMAND:
         HandleCommand(LOWORD(wParam));
         break;
+    case WM_NOTIFY: {
+        const auto* notification = reinterpret_cast<NMHDR*>(lParam);
+        if (notification->hwndFrom != m_toolbar) break;
+        if (notification->code == TBN_GETINFOTIPW) {
+            auto* tip = reinterpret_cast<NMTBGETINFOTIPW*>(lParam);
+            for (const auto& action : ToolbarActions) {
+                if (action.command == tip->iItem) {
+                    lstrcpynW(tip->pszText, Tr(action.label), tip->cchTextMax);
+                    break;
+                }
+            }
+        }
+        if (notification->code == NM_CUSTOMDRAW) {
+            auto& draw = reinterpret_cast<NMTBCUSTOMDRAW*>(lParam)->nmcd;
+            if (draw.dwDrawStage == CDDS_PREPAINT) {
+                FillRect(draw.hdc, &draw.rc, GetSysColorBrush(COLOR_BTNFACE));
+                return CDRF_NOTIFYITEMDRAW;
+            }
+            if (draw.dwDrawStage == CDDS_ITEMPREPAINT) return CDRF_NOTIFYPOSTPAINT;
+            if (draw.dwDrawStage == CDDS_ITEMPOSTPAINT && m_toolbarIconFont) {
+                for (const auto& action : ToolbarActions) {
+                    if (action.command != draw.dwItemSpec) continue;
+                    HGDIOBJ font = SelectObject(draw.hdc, m_toolbarIconFont.get());
+                    const int background = SetBkMode(draw.hdc, TRANSPARENT);
+                    const COLORREF color = SetTextColor(draw.hdc, GetSysColor(COLOR_BTNTEXT));
+                    DrawTextW(draw.hdc, &action.icon, 1, &draw.rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                    SetTextColor(draw.hdc, color);
+                    SetBkMode(draw.hdc, background);
+                    SelectObject(draw.hdc, font);
+                    break;
+                }
+            }
+        }
+        return CDRF_DODEFAULT;
+    }
     case WM_XBUTTONDOWN: {
         WORD xButton = GET_XBUTTON_WPARAM(wParam);
         if (xButton == XBUTTON1) { // Standard Back button
@@ -813,14 +893,24 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         return DefWindowProc(hWnd, message, wParam, lParam);
     }
     case WM_COPYDATA: {
-        PCOPYDATASTRUCT pcds = reinterpret_cast<PCOPYDATASTRUCT>(lParam);
-        if (pcds && pcds->dwData == 1) {
-            std::wstring filePath(static_cast<wchar_t*>(pcds->lpData));
-            if (filePath.length() >= 2 && filePath.front() == L'"' && filePath.back() == L'"') {
-                filePath = filePath.substr(1, filePath.length() - 2);
-            }
-            LoadImageFromFile(filePath);
+        const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+        // Allow the terminator and optional surrounding quotes within the loader's path limit.
+        if (!data || data->dwData != 1 || !data->lpData ||
+            data->cbData < 2 * sizeof(wchar_t) || data->cbData > (MAX_PATH + 2) * sizeof(wchar_t) ||
+            data->cbData % sizeof(wchar_t) != 0) {
+            return FALSE;
         }
+
+        std::wstring_view path(static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t));
+        if (path.find(L'\0') != path.size() - 1) return FALSE;
+        path.remove_suffix(1);
+        if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"') {
+            path.remove_prefix(1);
+            path.remove_suffix(1);
+        }
+        if (path.empty() || path.size() >= MAX_PATH) return FALSE;
+
+        LoadImageFromFile(std::wstring(path));
         return TRUE;
     }
     case WM_SIZE:
@@ -831,20 +921,37 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             else {
                 if (m_ctx.swapChain) {
                     m_ctx.renderTarget->SetTarget(nullptr);
-                    m_ctx.swapChain->ResizeBuffers(0, LOWORD(lParam), HIWORD(lParam), DXGI_FORMAT_UNKNOWN, 0);
+                    HRESULT hr = m_ctx.swapChain->ResizeBuffers(0, LOWORD(lParam), HIWORD(lParam), DXGI_FORMAT_UNKNOWN, 0);
                     ComPtr<IDXGISurface> backBuffer;
-                    m_ctx.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+                    if (SUCCEEDED(hr)) hr = m_ctx.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
                     D2D1_BITMAP_PROPERTIES1 bmpProps = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
                     ComPtr<ID2D1Bitmap1> targetBmp;
-                    m_ctx.renderTarget->CreateBitmapFromDxgiSurface(backBuffer.Get(), &bmpProps, &targetBmp);
-                    m_ctx.renderTarget->SetTarget(targetBmp.Get());
+                    if (SUCCEEDED(hr)) hr = m_ctx.renderTarget->CreateBitmapFromDxgiSurface(backBuffer.Get(), &bmpProps, &targetBmp);
+                    if (SUCCEEDED(hr)) {
+                        m_ctx.renderTarget->SetTarget(targetBmp.Get());
+                    }
+                    else {
+                        DiscardDeviceResources();
+                        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+                    }
                 }
                 if (m_ctx.isAnimated) StartAnimationTimer();
             }
         }
-        if (wParam != SIZE_MINIMIZED) UpdateZoomOnResize();
+        if (wParam != SIZE_MINIMIZED) {
+            UpdateZoomOnResize();
+            if (m_toolbar) UpdateToolbar();
+        }
         break;
     case WM_DESTROY:
+        {
+            std::lock_guard lock(m_ctx.ioState->mutex);
+            m_ctx.ioState->window = nullptr;
+        }
+        if (m_ctx.detailDecode) {
+            std::lock_guard lock(m_ctx.detailDecode->mutex);
+            m_ctx.detailDecode->notifyWindow = nullptr;
+        }
         KillTimer(m_ctx.hWnd, AUTO_REFRESH_TIMER_ID);
         if (m_ctx.hPropsWnd) {
             DestroyWindow(m_ctx.hPropsWnd);

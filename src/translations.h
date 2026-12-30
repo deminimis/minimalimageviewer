@@ -89,6 +89,7 @@ enum class StrId {
     CropAspectRatio,
     CropFreeform,
     ExitCrop,
+    ShowToolbar,
 
     Count
 };
@@ -204,7 +205,8 @@ static const wchar_t* const g_translations[][15] = {
     /* ResizePercentage */   { L"Percentage:", L"Porcentaje:", L"百分比：", L"Pourcentage :", L"Prozent:", L"Porcentagem:", L"割合：", L"Проценты:", L"Percentuale:", L"백분율:", L"Відсоток:", L"Phần trăm:", L"النسبة المئوية:", L"प्रतिशत:", L"Procent:" },
     /* CropAspectRatio */     { L"Crop Aspect Ratio", L"Proporción de recorte", L"裁剪宽高比", L"Rapport de recadrage", L"Seitenverhältnis beim Zuschneiden", L"Proporção de recorte", L"トリミングの縦横比", L"Пропорции обрезки", L"Proporzioni di ritaglio", L"자르기 화면 비율", L"Пропорції кадрування", L"Tỷ lệ cắt ảnh", L"نسبة أبعاد القص", L"क्रॉप का पक्षानुपात", L"Proporcje kadrowania" },
     /* CropFreeform */        { L"Freeform", L"Libre", L"自由裁剪", L"Libre", L"Frei", L"Livre", L"自由", L"Свободная обрезка", L"Libero", L"자유", L"Довільні", L"Tự do", L"حر", L"मुक्त रूप", L"Dowolne" },
-    /* ExitCrop */            { L"Exit Crop Mode", L"Salir del modo de recorte", L"退出裁剪模式", L"Quitter le mode recadrage", L"Zuschneidemodus beenden", L"Sair do modo de recorte", L"トリミングモードを終了", L"Выйти из режима обрезки", L"Esci dalla modalità ritaglio", L"자르기 모드 종료", L"Вийти з режиму кадрування", L"Thoát chế độ cắt ảnh", L"الخروج من وضع القص", L"क्रॉप मोड से बाहर निकलें", L"Wyjdź z trybu kadrowania" }
+    /* ExitCrop */            { L"Exit Crop Mode", L"Salir del modo de recorte", L"退出裁剪模式", L"Quitter le mode recadrage", L"Zuschneidemodus beenden", L"Sair do modo de recorte", L"トリミングモードを終了", L"Выйти из режима обрезки", L"Esci dalla modalità ritaglio", L"자르기 모드 종료", L"Вийти з режиму кадрування", L"Thoát chế độ cắt ảnh", L"الخروج من وضع القص", L"क्रॉप मोड से बाहर निकलें", L"Wyjdź z trybu kadrowania" },
+    /* ShowToolbar */         { L"Show Toolbar", L"Mostrar barra de herramientas", L"显示工具栏", L"Afficher la barre d’outils", L"Symbolleiste anzeigen", L"Mostrar barra de ferramentas", L"ツールバーを表示", L"Показать панель инструментов", L"Mostra barra degli strumenti", L"도구 모음 표시", L"Показати панель інструментів", L"Hiện thanh công cụ", L"إظهار شريط الأدوات", L"टूलबार दिखाएँ", L"Pokaż pasek narzędzi" }
 };
 
 static_assert(

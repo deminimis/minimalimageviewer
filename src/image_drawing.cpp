@@ -29,84 +29,104 @@ bool ViewerApp::GetCurrentImageSize(UINT* width, UINT* height) {
     return false;
 }
 
+static bool IsDeviceLost(HRESULT hr) {
+    return hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED ||
+        hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
+        hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+}
+
 void ViewerApp::CreateDeviceResources() {
     if (!m_ctx.renderTarget) {
-        RECT rc;
-        GetClientRect(m_ctx.hWnd, &rc);
-        UINT width = std::max(1L, rc.right - rc.left);
-        UINT height = std::max(1L, rc.bottom - rc.top);
-        D3D_FEATURE_LEVEL featureLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3 };
-        ComPtr<ID3D11Device> d3dDevice;
-        // Try gpu - single threaded
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, 0, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, featureLevels, ARRAYSIZE(featureLevels), D3D11_SDK_VERSION, &d3dDevice, nullptr, nullptr);
-        // Fallback to software emulation
-        if (FAILED(hr)) {
-            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, 0, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, featureLevels, ARRAYSIZE(featureLevels), D3D11_SDK_VERSION, &d3dDevice, nullptr, nullptr);
-        }
-
-        if (FAILED(hr)) {
-            return;
-        }
-
-        ComPtr<IDXGIDevice> dxgiDevice;
-        if (d3dDevice) {
-            d3dDevice->QueryInterface(IID_PPV_ARGS(&dxgiDevice));
-        }
-
-        ComPtr<ID2D1Device> d2dDevice;
-        m_ctx.d2dFactory->CreateDevice(dxgiDevice.Get(), &d2dDevice);
-        d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &m_ctx.renderTarget);
-
-        ComPtr<IDXGIAdapter> dxgiAdapter;
-        dxgiDevice->GetAdapter(&dxgiAdapter);
-        ComPtr<IDXGIFactory2> dxgiFactory;
-        dxgiAdapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
-        DXGI_SWAP_CHAIN_DESC1 swapDesc = {};
-        swapDesc.Width = width;
-        swapDesc.Height = height;
-        swapDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        swapDesc.SampleDesc.Count = 1;
-        swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        swapDesc.BufferCount = 2;
-        swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        dxgiFactory->CreateSwapChainForHwnd(d3dDevice.Get(), m_ctx.hWnd, &swapDesc, nullptr, nullptr, &m_ctx.swapChain);
-
-        ComPtr<IDXGISurface> backBuffer;
-        m_ctx.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
-        D2D1_BITMAP_PROPERTIES1 bmpProps = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        ComPtr<ID2D1Bitmap1> targetBmp;
-        m_ctx.renderTarget->CreateBitmapFromDxgiSurface(backBuffer.Get(), &bmpProps, &targetBmp);
-        m_ctx.renderTarget->SetTarget(targetBmp.Get());
-
-        hr = S_OK;
-        if (SUCCEEDED(hr)) { hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &m_ctx.textBrush); }
-        if (SUCCEEDED(hr)) {
-            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &m_ctx.cropRectBrush);
-        }
-        if (SUCCEEDED(hr)) {
-            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.55f), &m_ctx.fadeBrush);
-        }
-        if (SUCCEEDED(hr)) {
-            float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
-            wchar_t localeName[LOCALE_NAME_MAX_LENGTH] = {};
-            if (!GetUserDefaultLocaleName(localeName, ARRAYSIZE(localeName))) {
-                wcscpy_s(localeName, L"en-US");
+        // Clear any incomplete/old resource set before creating a new swap chain.
+        DiscardDeviceResources();
+        const HRESULT setupHr = [&]() -> HRESULT {
+            RECT rc{};
+            if (!GetClientRect(m_ctx.hWnd, &rc)) return HRESULT_FROM_WIN32(GetLastError());
+            UINT width = std::max(1L, rc.right - rc.left);
+            UINT height = std::max(1L, rc.bottom - rc.top);
+            D3D_FEATURE_LEVEL featureLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_9_3 };
+            ComPtr<ID3D11Device> d3dDevice;
+            // Try gpu - single threaded
+            HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, 0, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, featureLevels, ARRAYSIZE(featureLevels), D3D11_SDK_VERSION, &d3dDevice, nullptr, nullptr);
+            // Fallback to software emulation
+            if (FAILED(hr)) {
+                hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, 0, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED, featureLevels, ARRAYSIZE(featureLevels), D3D11_SDK_VERSION, &d3dDevice, nullptr, nullptr);
             }
 
-            hr = m_ctx.writeFactory->CreateTextFormat(
-                L"Segoe UI",
-                nullptr,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                14.0f * dpiScale,
-                localeName,
-                &m_ctx.textFormat
-            );
-        }
-        if (SUCCEEDED(hr)) {
-            m_ctx.textFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            if (FAILED(hr)) return hr;
+
+            ComPtr<IDXGIDevice> dxgiDevice;
+            hr = d3dDevice.As(&dxgiDevice);
+            if (FAILED(hr)) return hr;
+
+            ComPtr<ID2D1Device> d2dDevice;
+            hr = m_ctx.d2dFactory->CreateDevice(dxgiDevice.Get(), &d2dDevice);
+            if (FAILED(hr)) return hr;
+            hr = d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &m_ctx.renderTarget);
+            if (FAILED(hr)) return hr;
+
+            ComPtr<IDXGIAdapter> dxgiAdapter;
+            hr = dxgiDevice->GetAdapter(&dxgiAdapter);
+            if (FAILED(hr)) return hr;
+            ComPtr<IDXGIFactory2> dxgiFactory;
+            hr = dxgiAdapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
+            if (FAILED(hr)) return hr;
+            DXGI_SWAP_CHAIN_DESC1 swapDesc = {};
+            swapDesc.Width = width;
+            swapDesc.Height = height;
+            swapDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            swapDesc.SampleDesc.Count = 1;
+            swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+            swapDesc.BufferCount = 2;
+            swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            hr = dxgiFactory->CreateSwapChainForHwnd(d3dDevice.Get(), m_ctx.hWnd, &swapDesc, nullptr, nullptr, &m_ctx.swapChain);
+            if (FAILED(hr)) return hr;
+
+            ComPtr<IDXGISurface> backBuffer;
+            hr = m_ctx.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+            if (FAILED(hr)) return hr;
+            D2D1_BITMAP_PROPERTIES1 bmpProps = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            ComPtr<ID2D1Bitmap1> targetBmp;
+            hr = m_ctx.renderTarget->CreateBitmapFromDxgiSurface(backBuffer.Get(), &bmpProps, &targetBmp);
+            if (FAILED(hr)) return hr;
+            m_ctx.renderTarget->SetTarget(targetBmp.Get());
+
+            hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &m_ctx.textBrush);
+            if (SUCCEEDED(hr)) {
+                hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), &m_ctx.cropRectBrush);
+            }
+            if (SUCCEEDED(hr)) {
+                hr = m_ctx.renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.55f), &m_ctx.fadeBrush);
+            }
+            if (SUCCEEDED(hr)) {
+                float dpiScale = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
+                wchar_t localeName[LOCALE_NAME_MAX_LENGTH] = {};
+                if (!GetUserDefaultLocaleName(localeName, ARRAYSIZE(localeName))) {
+                    wcscpy_s(localeName, L"en-US");
+                }
+
+                hr = m_ctx.writeFactory->CreateTextFormat(
+                    L"Segoe UI",
+                    nullptr,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    14.0f * dpiScale,
+                    localeName,
+                    &m_ctx.textFormat
+                );
+            }
+            if (SUCCEEDED(hr)) {
+                hr = m_ctx.textFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+            if (SUCCEEDED(hr)) {
+                hr = m_ctx.textFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            }
+            return hr;
+        }();
+        if (FAILED(setupHr)) {
+            DiscardDeviceResources();
+            return;
         }
     }
 
@@ -115,7 +135,12 @@ void ViewerApp::CreateDeviceResources() {
         if (SUCCEEDED(m_ctx.renderTarget->QueryInterface(IID_PPV_ARGS(&dc5)))) {
             ComPtr<IStream> stream = SHCreateMemStream(m_ctx.svgData.data(), static_cast<UINT>(m_ctx.svgData.size()));
             if (stream) {
-                dc5->CreateSvgDocument(stream.Get(), D2D1::SizeF(1000.0f, 1000.0f), &m_ctx.svgDocument);
+                const HRESULT hr = dc5->CreateSvgDocument(stream.Get(), D2D1::SizeF(1000.0f, 1000.0f), &m_ctx.svgDocument);
+                if (IsDeviceLost(hr)) {
+                    DiscardDeviceResources();
+                    InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+                    return;
+                }
             }
         }
     }
@@ -137,9 +162,14 @@ void ViewerApp::CreateDeviceResources() {
             ComPtr<ID2D1Bitmap> checkerboardBitmap;
             D2D1_SIZE_U size = D2D1::SizeU(w, h);
             D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-            if (SUCCEEDED(m_ctx.renderTarget->CreateBitmap(size, pixels.data(), w * 4, &props, &checkerboardBitmap))) {
+            HRESULT hr = m_ctx.renderTarget->CreateBitmap(size, pixels.data(), w * 4, &props, &checkerboardBitmap);
+            if (SUCCEEDED(hr)) {
                 D2D1_BITMAP_BRUSH_PROPERTIES brushProps = D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-                m_ctx.renderTarget->CreateBitmapBrush(checkerboardBitmap.Get(), brushProps, &m_ctx.checkerboardBrush);
+                hr = m_ctx.renderTarget->CreateBitmapBrush(checkerboardBitmap.Get(), brushProps, &m_ctx.checkerboardBrush);
+            }
+            if (IsDeviceLost(hr)) {
+                DiscardDeviceResources();
+                InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
             }
         }
     }
@@ -152,14 +182,22 @@ void ViewerApp::CreateDeviceResources() {
 
 void ViewerApp::DiscardDeviceResources() {
    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-    m_ctx.renderTarget = nullptr;
+    // Unbind the back buffer before releasing its swap chain and device context.
+    if (m_ctx.renderTarget) m_ctx.renderTarget->SetTarget(nullptr);
     m_ctx.textBrush = nullptr;
     m_ctx.textFormat = nullptr;
     m_ctx.checkerboardBrush = nullptr;
     m_ctx.cropRectBrush = nullptr;
     m_ctx.fadeBrush = nullptr;
     m_ctx.svgDocument = nullptr;
-    m_ctx.highResImageSource = nullptr;
+    m_ctx.d2dBitmap = nullptr;
+    m_ctx.animationD2DBitmap.Reset();
+    m_ctx.detailBitmap = nullptr;
+    m_ctx.detailRect = {};
+    m_ctx.detailFailed = false;
+    m_ctx.osdLayout.Reset();
+    m_ctx.renderTarget.Reset();
+    m_ctx.swapChain.Reset();
 }
 
 static constexpr float OverlayPaddingFactor = 0.55f;
@@ -245,10 +283,77 @@ static D2D1::Matrix3x2F BitmapTransform(const AppContext& ctx, D2D1_SIZE_F bitma
     return transform;
 }
 
-void ViewerApp::Render() {
-    CreateDeviceResources();
+void ViewerApp::FinishDetailDecode() {
+    auto result = m_ctx.detailDecode;
+    if (!result) return;
+    std::unique_ptr<BYTE[]> pixels;
+    {
+        std::lock_guard lock(result->mutex);
+        if (!result->ready) return;
+        pixels = std::move(result->pixels);
+    }
+    m_ctx.detailDecode.reset();
+    if (!IsSequenceValid(result->sequence)) return;
+    if (!pixels) {
+        m_ctx.detailFailed = true;
+        return;
+    }
     if (!m_ctx.renderTarget) return;
 
+    const auto& region = result->region;
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.f, 96.f);
+    ComPtr<ID2D1Bitmap1> bitmap;
+    const HRESULT hr = m_ctx.renderTarget->CreateBitmap(D2D1::SizeU(region.Width, region.Height),
+        pixels.get(), region.Width * 4, props, &bitmap);
+    if (SUCCEEDED(hr)) {
+        m_ctx.detailRect = region;
+        m_ctx.detailBitmap = std::move(bitmap);
+    }
+    else if (IsDeviceLost(hr)) {
+        DiscardDeviceResources();
+        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+    }
+    else {
+        m_ctx.detailFailed = true;
+    }
+}
+
+void ViewerApp::UpdateDetail(const D2D1::Matrix3x2F& transform, D2D1_SIZE_F viewport) {
+    if (m_ctx.detailDecode || m_ctx.detailFailed) return;
+    auto inverse = transform;
+    if (!inverse.Invert()) return;
+
+    auto visibleRegion = [&](float padding) {
+        // Image rotation is limited to quarter turns, so opposite corners bound the region.
+        const auto first = inverse.TransformPoint(D2D1::Point2F(-padding, -padding));
+        const auto last = inverse.TransformPoint(D2D1::Point2F(viewport.width + padding, viewport.height + padding));
+        const float width = static_cast<float>(m_ctx.originalWidth);
+        const float height = static_cast<float>(m_ctx.originalHeight);
+        const auto left = static_cast<INT>(std::clamp(std::floor(std::min(first.x, last.x)), 0.f, width));
+        const auto top = static_cast<INT>(std::clamp(std::floor(std::min(first.y, last.y)), 0.f, height));
+        const auto right = static_cast<INT>(std::clamp(std::ceil(std::max(first.x, last.x)), 0.f, width));
+        const auto bottom = static_cast<INT>(std::clamp(std::ceil(std::max(first.y, last.y)), 0.f, height));
+        return WICRect{ left, top, right - left, bottom - top };
+    };
+
+    const auto visible = visibleRegion(2.f);
+    if (!visible.Width || !visible.Height) return;
+    const auto& cached = m_ctx.detailRect;
+    if (m_ctx.detailBitmap && visible.X >= cached.X && visible.Y >= cached.Y &&
+        visible.X + visible.Width <= cached.X + cached.Width &&
+        visible.Y + visible.Height <= cached.Y + cached.Height) return;
+
+    // Keep a margin around the viewport so small pans reuse the decoded pixels.
+    RequestDetail(visibleRegion(128.f), visible);
+}
+
+void ViewerApp::Render() {
+    CreateDeviceResources();
+    FinishDetailDecode();
+    if (!m_ctx.renderTarget) return;
+
+    HRESULT bitmapHr = S_OK;
     m_ctx.renderTarget->BeginDraw();
     if (m_ctx.checkerboardBrush) {
         D2D1_SIZE_F rtSize = m_ctx.renderTarget->GetSize();
@@ -305,32 +410,15 @@ void ViewerApp::Render() {
 
         if (m_ctx.isAnimated) {
            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-            if (m_ctx.animationD2DBitmaps.size() != m_ctx.animationFrameDelays.size()) {
-                m_ctx.animationD2DBitmaps.assign(m_ctx.animationFrameDelays.size(), nullptr);
-                m_ctx.d2dBitmap = nullptr;
-                m_ctx.wicConverter = nullptr;
+            if (!m_ctx.animationD2DBitmap && m_ctx.currentAnimatedConverter) {
+                D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                    96.0f, 96.0f
+                );
+                bitmapHr = m_ctx.renderTarget->CreateBitmapFromWicBitmap(
+                    m_ctx.currentAnimatedConverter.Get(), &props, &m_ctx.animationD2DBitmap);
             }
-
-            // Lazy load and aggressive unload
-            if (m_ctx.currentAnimationFrame < m_ctx.animationFrameDelays.size()) {
-                if (!m_ctx.animationD2DBitmaps[m_ctx.currentAnimationFrame]) {
-
-
-                    // Vectorized clear to aggressively unload all frames except the current one
-                    std::ranges::fill(m_ctx.animationD2DBitmaps, nullptr);
-
-                    ComPtr<IWICBitmapSource> source = m_ctx.currentAnimatedConverter;
-                    ComPtr<ID2D1Bitmap> d2dFrameBitmap;
-                    D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
-                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-                        96.0f, 96.0f
-                    );
-                    if (SUCCEEDED(m_ctx.renderTarget->CreateBitmapFromWicBitmap(source.Get(), &props, &d2dFrameBitmap))) {
-                        m_ctx.animationD2DBitmaps[m_ctx.currentAnimationFrame] = d2dFrameBitmap;
-                    }
-                }
-                bitmapToDraw = m_ctx.animationD2DBitmaps[m_ctx.currentAnimationFrame];
-            }
+            bitmapToDraw = m_ctx.animationD2DBitmap;
             hasImage = (bitmapToDraw != nullptr);
         }
         else if (!m_ctx.isSvg) {
@@ -341,12 +429,12 @@ void ViewerApp::Render() {
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
                     96.0f, 96.0f
                 );
-                m_ctx.renderTarget->CreateBitmapFromWicBitmap(
+                bitmapHr = m_ctx.renderTarget->CreateBitmapFromWicBitmap(
                     source.Get(),
                     &props,
                     &m_ctx.d2dBitmap
                 );
-                m_ctx.animationD2DBitmaps.clear();
+                m_ctx.animationD2DBitmap.Reset();
             }
             bitmapToDraw = m_ctx.d2dBitmap;
             hasImage = (m_ctx.wicConverter != nullptr);
@@ -402,60 +490,19 @@ void ViewerApp::Render() {
                     bitmapInterpolation, nullptr, nullptr
                 );
 
-                // Hardware-Accelerated Deep Zoom
-                bool useHighRes = m_ctx.isDownscaled && m_ctx.zoomFactor > m_ctx.downscaleRatio && m_ctx.wicStream &&
-                    !m_ctx.rawFileData.empty() && !m_ctx.isFading;
-                if (useHighRes) {
-                    ComPtr<ID2D1DeviceContext5> dc5;
-                    if (SUCCEEDED(m_ctx.renderTarget->QueryInterface(IID_PPV_ARGS(&dc5)))) {
-
-                        // Natively initialize virtualized image source on demand
-                        if (!m_ctx.highResImageSource) {
-                            // The preview decoder can leave its stream positioned inside the file.
-                            ComPtr<IWICStream> detailStream;
-                            ComPtr<IWICBitmapDecoder> decoder;
-                            if (SUCCEEDED(m_ctx.wicFactory->CreateStream(&detailStream)) &&
-                                SUCCEEDED(detailStream->InitializeFromMemory(
-                                    m_ctx.rawFileData.data(), static_cast<DWORD>(m_ctx.rawFileData.size()))) &&
-                                SUCCEEDED(m_ctx.wicFactory->CreateDecoderFromStream(
-                                    detailStream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) {
-                                ComPtr<IWICBitmapFrameDecode> frame;
-                                if (SUCCEEDED(decoder->GetFrame(0, &frame))) {
-                                    ComPtr<IWICFormatConverter> converter;
-                                    if (SUCCEEDED(m_ctx.wicFactory->CreateFormatConverter(&converter))) {
-                                        if (SUCCEEDED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.f, WICBitmapPaletteTypeCustom))) {
-                                            dc5->CreateImageSourceFromWic(
-                                                converter.Get(),
-                                                D2D1_IMAGE_SOURCE_LOADING_OPTIONS_NONE,
-                                                D2D1_ALPHA_MODE_PREMULTIPLIED,
-                                                &m_ctx.highResImageSource
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Draw natively 
-                        if (m_ctx.highResImageSource) {
-                            D2D1::Matrix3x2F currentTransform;
-                            dc5->GetTransform(&currentTransform);
-
-                            // Scale massive image source down to match the coordinate space of base bitmap
-                            dc5->SetTransform(D2D1::Matrix3x2F::Scale(ratioX, ratioY, D2D1::Point2F(0, 0)) * currentTransform);
-
-                            dc5->DrawImage(
-                                m_ctx.highResImageSource.Get(),
-                                nullptr,
-                                nullptr,
-                                detailInterpolation,
-                                D2D1_COMPOSITE_MODE_SOURCE_OVER
-                            );
-
-                            // Restore original transform
-                            dc5->SetTransform(currentTransform);
-                            drewHighRes = true;
-                        }
+                if (m_ctx.isDownscaled && m_ctx.zoomFactor > m_ctx.downscaleRatio && m_ctx.wicStream &&
+                    !m_ctx.rawFileData.empty() && !m_ctx.isFading && !m_ctx.isLoading) {
+                    auto detailTransform = D2D1::Matrix3x2F::Scale(ratioX, ratioY) * transform;
+                    UpdateDetail(detailTransform, rtSize);
+                    if (m_ctx.detailBitmap) {
+                        const auto& region = m_ctx.detailRect;
+                        m_ctx.renderTarget->SetTransform(detailTransform);
+                        m_ctx.renderTarget->DrawBitmap(m_ctx.detailBitmap.Get(),
+                            D2D1::RectF(static_cast<float>(region.X), static_cast<float>(region.Y),
+                                static_cast<float>(region.X + region.Width), static_cast<float>(region.Y + region.Height)),
+                            1.f, detailInterpolation);
+                        m_ctx.renderTarget->SetTransform(transform);
+                        drewHighRes = true;
                     }
                 }
             }
@@ -526,11 +573,11 @@ void ViewerApp::Render() {
         }
     }
 
-    HRESULT hr = m_ctx.renderTarget->EndDraw();
-    if (m_ctx.swapChain) {
-        hr = m_ctx.swapChain->Present(1, 0);
-    }
-    if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+    const HRESULT drawHr = m_ctx.renderTarget->EndDraw();
+    // Do not present an incomplete draw, and never overwrite its failure.
+    const HRESULT presentHr = SUCCEEDED(drawHr) && SUCCEEDED(bitmapHr) && m_ctx.swapChain ?
+        m_ctx.swapChain->Present(1, 0) : S_OK;
+    if (IsDeviceLost(bitmapHr) || FAILED(drawHr) || FAILED(presentHr)) {
         DiscardDeviceResources();
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
     }
@@ -878,12 +925,13 @@ void ViewerApp::DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
     outline->SetColor(D2D1::ColorF(D2D1::ColorF::Black));
     target->FillRectangle(lens, outline);
     outline->SetColor(D2D1::ColorF(D2D1::ColorF::White));
-    if (showHighRes) {
-        target->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F()) *
-            D2D1::Matrix3x2F::Translation(x - sample.left * scale, y - sample.top * scale));
-        target->DrawImage(m_ctx.highResImageSource.Get(), D2D1::Point2F(region.left, region.top), region,
-            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-        target->SetTransform(D2D1::Matrix3x2F::Identity());
+    const auto& detail = m_ctx.detailRect;
+    if (showHighRes && region.left >= detail.X && region.top >= detail.Y &&
+        region.right <= detail.X + detail.Width && region.bottom <= detail.Y + detail.Height) {
+        const auto sourceRect = D2D1::RectF(region.left - detail.X, region.top - detail.Y,
+            region.right - detail.X, region.bottom - detail.Y);
+        target->DrawBitmap(m_ctx.detailBitmap.Get(), dest, 1.0f,
+            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, sourceRect);
     }
     else {
         auto sourceRect = D2D1::RectF(region.left * pixelsToBitmapX, region.top * pixelsToBitmapY,

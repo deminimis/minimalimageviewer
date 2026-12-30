@@ -242,18 +242,24 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     if (!m_ctx.independentLaunch && ReadSingleInstanceSetting()) {
         HWND existingWnd = FindWindowW(viewerClass, nullptr);
         if (existingWnd) {
-            SetForegroundWindow(existingWnd);
-            if (IsIconic(existingWnd)) {
-                ShowWindow(existingWnd, SW_RESTORE);
-            }
+            bool forwarded = launch.filePath.empty();
             if (!launch.filePath.empty()) {
                 COPYDATASTRUCT cds{};
                 cds.dwData = 1;
                 cds.cbData = (static_cast<DWORD>(launch.filePath.size()) + 1) * sizeof(wchar_t);
                 cds.lpData = launch.filePath.data();
-                SendMessage(existingWnd, WM_COPYDATA, reinterpret_cast<WPARAM>(hInstance), reinterpret_cast<LPARAM>(&cds));
+                DWORD_PTR accepted = FALSE;
+                forwarded = SendMessageTimeoutW(existingWnd, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds),
+                    SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 2000, &accepted) && accepted;
             }
-            return 0;
+            if (forwarded) {
+                if (IsIconic(existingWnd)) {
+                    ShowWindowAsync(existingWnd, SW_RESTORE);
+                }
+                SetForegroundWindow(existingWnd);
+                return 0;
+            }
+            m_ctx.independentLaunch = true;
         }
     }
 
@@ -261,8 +267,6 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
         return 1;
     }
     wil::unique_couninitialize_call cleanupCOM;
-
-    timeBeginPeriod(1);
 
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_ctx.wicFactory)))) {
         MessageBoxW(nullptr, L"Failed to create WIC Imaging Factory.", L"Error", MB_OK | MB_ICONERROR);
@@ -344,6 +348,7 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
         ShowWindow(m_ctx.hWnd, launch.hasWindowRect ? SW_SHOWNORMAL : nCmdShow);
     }
 
+    if (m_ctx.showToolbar) UpdateToolbar();
     Render();
     UpdateWindow(m_ctx.hWnd);
     if (cloaked) {
@@ -361,9 +366,6 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
 
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 
-    // Flush  working set to drop idle RAM 
-    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
-
     UpdateAcceleratorTable();
 
     MSG msg{};
@@ -374,7 +376,6 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
         }
     }
 
-    timeEndPeriod(1);
     m_ctx.isShuttingDown = true;
     CleanupLoadingThread();
 

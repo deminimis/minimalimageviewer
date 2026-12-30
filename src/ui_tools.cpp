@@ -44,18 +44,37 @@ void ViewerApp::UpdateWindowTitle() {
 }
 
 void ViewerApp::UpdateViewToCurrentFrame() {
+    const bool wasPending = m_ctx.animationCompositePending;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
         if (!m_ctx.animationFrameDelays.empty()) {
-            m_ctx.currentAnimatedConverter = GetCompositedAnimationFrame(m_ctx.currentAnimationFrame);
-            m_ctx.wicConverterOriginal = m_ctx.currentAnimatedConverter;
-            m_ctx.wicConverter = m_ctx.currentAnimatedConverter;
+            auto source = GetCompositedAnimationFrame(m_ctx.currentAnimationFrame);
+            if (m_ctx.animationCompositePending) {
+                StopAnimationTimer();
+                if (!SetTimer(m_ctx.hWnd, ANIMATION_COMPOSE_TIMER_ID, USER_TIMER_MINIMUM, nullptr)) {
+                    m_ctx.animationCompositePending = false;
+                    m_ctx.lastCompositedFrame = -1;
+                    m_ctx.isAnimationPaused = true;
+                }
+                return;
+            }
+            KillTimer(m_ctx.hWnd, ANIMATION_COMPOSE_TIMER_ID);
+            if (!source) {
+                StopAnimationTimer();
+                m_ctx.isAnimationPaused = true;
+                return;
+            }
+            m_ctx.currentAnimatedConverter = source;
+            m_ctx.wicConverterOriginal = source;
+            m_ctx.wicConverter = source;
             m_ctx.d2dBitmap = nullptr;
+            m_ctx.animationD2DBitmap.Reset();
         }
     }
-    ApplyEffectsToView();
+    if (!m_ctx.isAnimated) ApplyEffectsToView();
     UpdateWindowTitle();
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+    if (wasPending) StartAnimationTimer();
 }
 
 void ViewerApp::SizeStartupWindowToImage() {
