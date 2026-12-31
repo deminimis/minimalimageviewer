@@ -656,13 +656,13 @@ void ViewerApp::ResizeImageAction() {
 
         if (m_ctx.currentImageIndex >= 0 && m_ctx.currentImageIndex < static_cast<int>(m_ctx.imageFiles.size())) {
             const std::wstring& originalPath = m_ctx.imageFiles[m_ctx.currentImageIndex];
-            wchar_t originalFileName[MAX_PATH];
-            wcscpy_s(originalFileName, MAX_PATH, originalPath.c_str());
-            PathRemoveExtensionW(originalFileName);
-            PathStripPathW(originalFileName);
-
-            std::wstring formattedName = std::format(L"{}_resized.{}", originalFileName, defaultExt);
-            wcscpy_s(szFile, MAX_PATH, formattedName.c_str());
+            const wchar_t* base = PathFindFileNameW(originalPath.c_str());
+            std::wstring_view stem(base, PathFindExtensionW(base) - base);
+            auto formattedName = std::format(L"{}_resized.{}", stem, defaultExt);
+            if (formattedName.size() >= ARRAYSIZE(szFile)) {
+                formattedName = std::format(L"resized.{}", defaultExt);
+            }
+            wcscpy_s(szFile, formattedName.c_str());
         }
 
         OPENFILENAMEW ofn = { sizeof(ofn) };
