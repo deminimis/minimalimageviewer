@@ -46,6 +46,7 @@ static int frees = 0;
 static bool acceptClipboard = false;
 static bool clipboardOpen = false;
 static HGLOBAL clipboardData = nullptr;
+static wil::unique_hbitmap clipboardBitmap;
 static DWORD operationFlags = 0;
 static HRESULT performResult = S_OK;
 static HRESULT queryResult = S_OK;
@@ -64,7 +65,10 @@ static HGLOBAL WINAPI Free(HGLOBAL memory) { ++frees; return GlobalFree(memory);
 static BOOL WINAPI Open(HWND) { Check(!clipboardOpen, "clipboard already open"); clipboardOpen = true; return TRUE; }
 static BOOL WINAPI Close() { Check(clipboardOpen, "clipboard not open"); clipboardOpen = false; return TRUE; }
 static BOOL WINAPI Empty() { return TRUE; }
-static HANDLE WINAPI GetData(UINT format) { return format == CF_HDROP ? clipboardData : nullptr; }
+static HANDLE WINAPI GetData(UINT format) {
+    if (format == CF_BITMAP) return clipboardBitmap.get();
+    return format == CF_HDROP ? clipboardData : nullptr;
+}
 static HANDLE WINAPI SetData(UINT format, HANDLE memory) {
     Check(format == CF_HDROP && clipboardOpen, "copy uses open file clipboard");
     if (!acceptClipboard) return nullptr;
@@ -259,6 +263,21 @@ int wmain() {
     }
     Check(std::filesystem::exists(fixture), "mock operations never delete real files");
     std::filesystem::remove(fixture);
+
+    Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&ctx.wicFactory))), "WIC");
+    ctx.rotationAngle = 90;
+    ctx.isFlippedHorizontal = true;
+    ctx.pasteRetryUntil = GetTickCount64() + 5000;
+    app.HandlePaste();
+    Check(!clipboardOpen && ctx.rotationAngle == 90 && ctx.isFlippedHorizontal,
+        "empty clipboard preserves orientation");
+    clipboardBitmap.reset(CreateBitmap(2, 1, 1, 32, nullptr));
+    Check(static_cast<bool>(clipboardBitmap), "clipboard bitmap");
+    ctx.pasteRetryUntil = GetTickCount64() + 5000;
+    app.HandlePaste();
+    Check(!clipboardOpen && ctx.wicConverter && ctx.loadingFilePath == L"Clipboard Image", "bitmap pasted");
+    Check(ctx.rotationAngle == 0 && !ctx.isFlippedHorizontal, "pasted bitmap starts unrotated and unflipped");
     DestroyWindow(ctx.hWnd);
     std::puts("File action checks passed");
 }

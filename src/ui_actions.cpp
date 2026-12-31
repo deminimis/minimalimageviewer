@@ -255,6 +255,8 @@ void ViewerApp::HandlePaste() {
     InvalidateImageLoad();
     ResetFileImage();
     m_ctx.isLoading = false;
+    m_ctx.rotationAngle = 0;
+    m_ctx.isFlippedHorizontal = false;
     ClearCrop();
     m_ctx.isCropMode = false;
     m_ctx.wicConverter = converter;

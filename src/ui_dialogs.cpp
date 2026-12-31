@@ -423,7 +423,11 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
 }
 
 void ViewerApp::OpenPreferencesDialog() {
-    DialogBoxParam(m_ctx.hInst, MAKEINTRESOURCE(IDD_PREFERENCES_DIALOG), m_ctx.hWnd, PreferencesDialogProc, (LPARAM)this);
+    const int originalLanguage = g_languageOverride;
+    if (DialogBoxParam(m_ctx.hInst, MAKEINTRESOURCE(IDD_PREFERENCES_DIALOG), m_ctx.hWnd,
+        PreferencesDialogProc, (LPARAM)this) != IDOK) {
+        g_languageOverride = originalLanguage;
+    }
 }
 
 std::wstring ViewerApp::GetHotkeyString(WORD hk) {
