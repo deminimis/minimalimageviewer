@@ -133,7 +133,7 @@ void ViewerApp::NavigateImage(int direction, bool allowWrap) {
 
     m_ctx.currentImageIndex = targetIndex;
     std::wstring title = PathFindFileNameW(m_ctx.imageFiles[targetIndex].c_str());
-    title += L"  [Loading...] - Minimal Image Viewer v2.1.0";
+    title += L"  [Loading...] - Minimal Image Viewer v" MIV_VERSION;
     SetWindowTextW(m_ctx.hWnd, title.c_str());
     LoadImageFromFile(m_ctx.imageFiles[targetIndex], direction < 0);
 }

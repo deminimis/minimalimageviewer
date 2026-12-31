@@ -122,7 +122,7 @@ void ViewerApp::DeleteCurrentImage() {
             m_ctx.imageTitleDetails.clear();
         }
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-        SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v2.1.0");
+        SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v" MIV_VERSION);
     }
     else {
         if (m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {

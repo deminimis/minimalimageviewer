@@ -1,5 +1,7 @@
 #pragma once
 
+#include "version.h"
+
 #include <sdkddkver.h>
 #ifdef _WIN32_WINNT
 #undef _WIN32_WINNT

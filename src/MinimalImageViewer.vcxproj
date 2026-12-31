@@ -36,6 +36,7 @@
     <ClInclude Include="Resource.h" />
     <ClInclude Include="translations.h" />
     <ClInclude Include="viewer.h" />
+    <ClInclude Include="version.h" />
     <ClInclude Include="operation_limits.h" />
   </ItemGroup>
   <ItemGroup>
