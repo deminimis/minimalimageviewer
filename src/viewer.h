@@ -200,9 +200,8 @@ struct ExportSnapshot {
     ComPtr<IWICBitmapSource> source;
     std::shared_ptr<BYTE[]> bytes;
     DWORD byteCount = 0;
-    bool fullResolutionCrop = false;
+    bool protectOriginal = false;
     bool independentDecode = false;
-    UINT sourceWidth = 0, sourceHeight = 0;
     std::optional<WICRect> crop;
     int rotation = 0;
     bool flip = false;
@@ -674,7 +673,7 @@ private:
 
     static HRESULT EncodeImage(IWICImagingFactory* factory, ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
     HRESULT EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
-    ComPtr<IWICBitmapSource> GetSaveSource(const WICRect* crop = nullptr);
+    ComPtr<IWICBitmapSource> GetSaveSource();
     ComPtr<IWICBitmapSource> ApplyTransform(ComPtr<IWICBitmapSource> source);
 
     // IO Helpers

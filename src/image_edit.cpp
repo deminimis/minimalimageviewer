@@ -105,56 +105,25 @@ ComPtr<IWICBitmapSource> ViewerApp::ApplyTransform(ComPtr<IWICBitmapSource> sour
     return source;
 }
 
-ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource(const WICRect* crop) {
-    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-    ComPtr<IWICBitmapSource> source = m_ctx.isAnimated ? m_ctx.currentAnimatedConverter : m_ctx.wicConverterOriginal;
-    if (!source) return nullptr;
+static HRESULT DecodeSaveFrame(IWICImagingFactory* factory, const std::shared_ptr<BYTE[]>& bytes,
+    DWORD byteCount, ComPtr<IWICBitmapSource>& source) {
+    // Keep the save decoder's seek position independent of Deep Zoom.
+    ComPtr<IStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    RETURN_IF_FAILED(CreateOwnedMemoryStream(factory, bytes, byteCount, &stream));
+    RETURN_IF_FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder));
+    RETURN_IF_FAILED(decoder->GetFrame(0, &frame));
+    source = frame;
+    return S_OK;
+}
 
-    if (crop) {
-        WICRect region = *crop;
-        if (m_ctx.isDownscaled && m_ctx.wicStream) {
-            // Decode from the original bytes with a separate seek position from Deep Zoom.
-            ComPtr<IStream> stream;
-            ComPtr<IWICBitmapDecoder> decoder;
-            ComPtr<IWICBitmapFrameDecode> frame;
-            if (FAILED(CreateOwnedMemoryStream(m_ctx.wicFactory.Get(), m_ctx.rawFileData.ptr,
-                static_cast<DWORD>(m_ctx.rawFileData.size()), &stream)) ||
-                FAILED(m_ctx.wicFactory->CreateDecoderFromStream(stream.Get(), nullptr,
-                WICDecodeMetadataCacheOnDemand, &decoder)) || FAILED(decoder->GetFrame(0, &frame))) {
-                return nullptr;
-            }
-            source = frame;
-        }
-        else if (m_ctx.isDownscaled) {
-            // Built-in decoders without a WIC stream can export from their existing preview.
-            UINT width, height;
-            if (FAILED(source->GetSize(&width, &height))) return nullptr;
-            double scaleX = static_cast<double>(width) / m_ctx.originalWidth;
-            double scaleY = static_cast<double>(height) / m_ctx.originalHeight;
-            region.X = static_cast<INT>(std::floor(crop->X * scaleX));
-            region.Y = static_cast<INT>(std::floor(crop->Y * scaleY));
-            region.Width = std::min(static_cast<INT>(width),
-                static_cast<INT>(std::ceil((crop->X + crop->Width) * scaleX))) - region.X;
-            region.Height = std::min(static_cast<INT>(height),
-                static_cast<INT>(std::ceil((crop->Y + crop->Height) * scaleY))) - region.Y;
-            if (m_ctx.cropRatio.cx) {
-                // Preview scaling and rounding can change the selected ratio.
-                const INT units = std::min(region.Width / m_ctx.cropRatio.cx, region.Height / m_ctx.cropRatio.cy);
-                if (units < 1) return nullptr;
-                const INT cropWidth = units * m_ctx.cropRatio.cx;
-                const INT cropHeight = units * m_ctx.cropRatio.cy;
-                region.X += (region.Width - cropWidth) / 2;
-                region.Y += (region.Height - cropHeight) / 2;
-                region.Width = cropWidth;
-                region.Height = cropHeight;
-            }
-        }
-        ComPtr<IWICBitmapClipper> clipper;
-        if (FAILED(m_ctx.wicFactory->CreateBitmapClipper(&clipper)) || FAILED(clipper->Initialize(source.Get(), &region))) {
-            return nullptr;
-        }
-        source = clipper;
-    }
+ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource() {
+    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
+    auto source = m_ctx.wicConverterOriginal;
+    if (!source || m_ctx.isAnimated) return nullptr;
+    if (m_ctx.isDownscaled && FAILED(DecodeSaveFrame(m_ctx.wicFactory.Get(), m_ctx.rawFileData.ptr,
+        static_cast<DWORD>(m_ctx.rawFileData.size()), source))) return nullptr;
     return ApplyTransform(source);
 }
 
@@ -285,6 +254,12 @@ void ViewerApp::SaveImage() try {
     const std::wstring originalPath = m_ctx.imageFiles[m_ctx.currentImageIndex];
     if (m_ctx.rotationAngle == 0 && !m_ctx.isFlippedHorizontal) {
         MessageBoxW(m_ctx.hWnd, Tr(StrId::NoChanges), Tr(StrId::Save), MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+
+    if (m_ctx.isAnimated) {
+        MessageBoxW(m_ctx.hWnd, L"Saving would discard the animation. Use Save As to export the current frame to a separate file.",
+            Tr(StrId::Save), MB_OK | MB_ICONINFORMATION);
         return;
     }
 
@@ -724,22 +699,23 @@ ExportSnapshot ViewerApp::CaptureExportSnapshot(const WICRect* crop) {
     snapshot.flip = m_ctx.isFlippedHorizontal;
     snapshot.sequence = m_ctx.loadSequenceId;
     snapshot.originalPath = m_ctx.loadingFilePath;
-    snapshot.source->GetSize(&snapshot.sourceWidth, &snapshot.sourceHeight);
+    snapshot.protectOriginal = m_ctx.isAnimated || (m_ctx.isDownscaled && !m_ctx.wicStream);
     ComPtr<IWICBitmap> cached;
     snapshot.independentDecode = m_ctx.wicStream && !m_ctx.isAnimated &&
-        FAILED(snapshot.source.As(&cached));
+        (m_ctx.isDownscaled || FAILED(snapshot.source.As(&cached)));
     if (crop) {
         snapshot.crop = *crop;
-        snapshot.fullResolutionCrop = m_ctx.isDownscaled && m_ctx.wicStream;
-        if (m_ctx.isDownscaled && !snapshot.fullResolutionCrop) {
+        if (m_ctx.isDownscaled && !m_ctx.wicStream) {
+            UINT sourceWidth = 0, sourceHeight = 0;
+            if (FAILED(snapshot.source->GetSize(&sourceWidth, &sourceHeight))) return {};
             auto& r = *snapshot.crop;
-            const double sx = static_cast<double>(snapshot.sourceWidth) / m_ctx.originalWidth;
-            const double sy = static_cast<double>(snapshot.sourceHeight) / m_ctx.originalHeight;
+            const double sx = static_cast<double>(sourceWidth) / m_ctx.originalWidth;
+            const double sy = static_cast<double>(sourceHeight) / m_ctx.originalHeight;
             r.X = static_cast<INT>(std::floor(crop->X * sx));
             r.Y = static_cast<INT>(std::floor(crop->Y * sy));
-            r.Width = std::min(static_cast<INT>(snapshot.sourceWidth),
+            r.Width = std::min(static_cast<INT>(sourceWidth),
                 static_cast<INT>(std::ceil((crop->X + crop->Width) * sx))) - r.X;
-            r.Height = std::min(static_cast<INT>(snapshot.sourceHeight),
+            r.Height = std::min(static_cast<INT>(sourceHeight),
                 static_cast<INT>(std::ceil((crop->Y + crop->Height) * sy))) - r.Y;
             if (m_ctx.cropRatio.cx) {
                 const INT units = std::min(r.Width / m_ctx.cropRatio.cx, r.Height / m_ctx.cropRatio.cy);
@@ -785,29 +761,18 @@ bool ViewerApp::StartExport(ExportSnapshot snapshot, const std::wstring& path, c
             };
             auto source = snapshot.source;
             RETURN_IF_FAILED(checkSource(source.Get()));
-            if (snapshot.fullResolutionCrop || snapshot.independentDecode) {
-                ComPtr<IStream> stream;
-                ComPtr<IWICBitmapDecoder> decoder;
-                ComPtr<IWICBitmapFrameDecode> frame;
-                RETURN_IF_FAILED(CreateOwnedMemoryStream(factory.Get(), snapshot.bytes, snapshot.byteCount, &stream));
-                RETURN_IF_FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder));
-                RETURN_IF_FAILED(decoder->GetFrame(0, &frame));
-                RETURN_IF_FAILED(checkSource(frame.Get()));
-                source = frame;
-                if (!snapshot.fullResolutionCrop) {
-                    RETURN_IF_FAILED(checkSize(source.Get(), snapshot.sourceWidth, snapshot.sourceHeight));
-                    ComPtr<IWICBitmapScaler> scaler;
-                    RETURN_IF_FAILED(factory->CreateBitmapScaler(&scaler));
-                    RETURN_IF_FAILED(scaler->Initialize(source.Get(), snapshot.sourceWidth, snapshot.sourceHeight, WICBitmapInterpolationModeFant));
-                    source = scaler;
-                }
+            if (snapshot.independentDecode) {
+                RETURN_IF_FAILED(DecodeSaveFrame(factory.Get(), snapshot.bytes, snapshot.byteCount, source));
+                RETURN_IF_FAILED(checkSource(source.Get()));
             }
-            if (snapshot.crop) {
-                RETURN_IF_FAILED(checkSize(source.Get(), snapshot.crop->Width, snapshot.crop->Height));
+            if (snapshot.crop || snapshot.protectOriginal) {
                 // Check aliases on the worker: filesystem::equivalent may touch a remote file.
                 std::error_code error;
                 if (!originalPath.empty() && (_wcsicmp(originalPath.c_str(), path.c_str()) == 0 ||
                     std::filesystem::equivalent(originalPath, path, error))) return E_ACCESSDENIED;
+            }
+            if (snapshot.crop) {
+                RETURN_IF_FAILED(checkSize(source.Get(), snapshot.crop->Width, snapshot.crop->Height));
                 ComPtr<IWICBitmapClipper> clipper;
                 RETURN_IF_FAILED(factory->CreateBitmapClipper(&clipper));
                 RETURN_IF_FAILED(clipper->Initialize(source.Get(), &*snapshot.crop));

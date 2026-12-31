@@ -47,6 +47,13 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 
 ---
 
+## What's new in 2.1.1
+
+- **Image Details** (`Alt+Enter`) shows expanded photo metadata, including lens information, GPS coordinates, and copyright when available. Copy selected text or use **Copy All**. Press `I` to toggle the compact on-image display.
+- **Crop handles** show a hand cursor when you hover over a corner you can drag to resize the selection.
+
+---
+
 ## Highlights
 
 - ✅ Native Win32 application  
@@ -245,7 +252,7 @@ scroll step apply to the current session.
 - Built-in EXIF + file metadata parsing
 - The window title includes dimensions, bit depth when available, aspect ratio, file size, zoom percentage, and the current animation frame
 - Toggle the compact OSD (`I`) for dimensions, format, file size, bit depth, and basic capture settings when available.
-- Open **Image Details** from the context menu or with `Alt+Enter` to scroll through all supported file and photo metadata, including lens, exposure, GPS, and copyright. Missing fields are listed at the bottom. Use **Copy All** to copy the full list, or select and copy individual lines.
+- For an image opened from a file, choose **Image Details** from the context menu or press `Alt+Enter`. The dialog lists file and photo metadata, with missing fields grouped at the bottom. Use **Copy All** to copy the full list or select text and press `Ctrl+C`.
 - File details are cached; optional camera and Shell metadata arrive in the background
 
 ---
@@ -312,7 +319,7 @@ Each `[Bindings]` entry replaces that action's default or dialog shortcut. Use `
 
 Key names are case-insensitive. Use letters, digits, `F1`–`F24`, or names such as `Esc`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`, `Up`, `Down`, and `AppsKey`. Numpad keys use `Numpad0`–`Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, and `NumpadDecimal`. Punctuation such as `+`, `-`, and `*` follows the active keyboard layout when the viewer reads the shortcut. Combine a key with `Ctrl`, `Shift`, or `Alt`, then use `|` between alternatives.
 
-Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `Paste`, `Save`, `SaveAs`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
+Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `Paste`, `Save`, `SaveAs`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `ImageDetails`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
 
 ---
 
