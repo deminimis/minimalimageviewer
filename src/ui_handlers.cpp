@@ -873,7 +873,10 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
                 return TRUE;
             }
             if (m_ctx.isCropMode) {
-                SetCursor(LoadCursor(nullptr, IDC_CROSS));
+                POINT pt;
+                bool overHandle = !m_ctx.isSelectingCropRect && GetCursorPos(&pt) &&
+                    ScreenToClient(hWnd, &pt) && IsOverCropHandle(pt);
+                SetCursor(LoadCursor(nullptr, overHandle ? IDC_HAND : IDC_CROSS));
                 return TRUE;
             }
 

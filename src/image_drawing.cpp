@@ -792,6 +792,37 @@ static D2D1_POINT_2F CropCorner(D2D1_RECT_F rect, int corner) {
     return D2D1::Point2F(corner & 1 ? rect.right : rect.left, corner & 2 ? rect.bottom : rect.top);
 }
 
+int ViewerApp::HitTestCropHandle(D2D1_POINT_2F pointer, const D2D1::Matrix3x2F& transform) const {
+    if (!HasCrop()) return -1;
+
+    float hitRadius = 9.0f * GetDpiForWindow(m_ctx.hWnd) / 96.0f;
+    float closest = hitRadius * hitRadius;
+    int hit = -1;
+    for (int corner = 0; corner < 4; ++corner) {
+        auto handle = transform.TransformPoint(CropCorner(m_ctx.cropRect, corner));
+        float dx = pointer.x - handle.x;
+        float dy = pointer.y - handle.y;
+        float distance = dx * dx + dy * dy;
+        if (distance < closest) {
+            closest = distance;
+            hit = corner;
+        }
+    }
+    return hit;
+}
+
+bool ViewerApp::IsOverCropHandle(POINT pt) {
+    if (!HasCrop()) return false;
+
+    // Cursor feedback can wait for the next mouse move if image work holds the lock.
+    std::unique_lock<std::recursive_mutex> lock(m_ctx.wicMutex, std::try_to_lock);
+    UINT width, height;
+    if (!lock.owns_lock() || !GetCropImageSize(width, height)) return false;
+    auto transform = CropWindowTransform(width, height);
+    auto pointer = D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y));
+    return HitTestCropHandle(pointer, transform) >= 0;
+}
+
 static D2D1_POINT_2F ClampCropPoint(D2D1_POINT_2F point, UINT width, UINT height) {
     return D2D1::Point2F(std::clamp(std::round(point.x), 0.0f, static_cast<float>(width)),
         std::clamp(std::round(point.y), 0.0f, static_cast<float>(height)));
@@ -811,24 +842,15 @@ void ViewerApp::StartCropDrag(POINT pt) {
     m_ctx.cropAnchor = ClampCropPoint(point, width, height);
     m_ctx.cropDragOffset = {};
 
-    if (HasCrop()) {
-        float hitRadius = 9.0f * GetDpiForWindow(m_ctx.hWnd) / 96.0f;
-        float closest = hitRadius * hitRadius;
-        for (int corner = 0; corner < 4; ++corner) {
-            auto imageCorner = CropCorner(m_ctx.cropRect, corner);
-            auto handle = transform.TransformPoint(imageCorner);
-            float dx = pointer.x - handle.x;
-            float dy = pointer.y - handle.y;
-            float distance = dx * dx + dy * dy;
-            if (distance < closest) {
-                closest = distance;
-                m_ctx.cropAnchor = CropCorner(m_ctx.cropRect, corner ^ 3);
-                m_ctx.cropDragOffset = D2D1::Point2F(imageCorner.x - point.x, imageCorner.y - point.y);
-            }
-        }
+    int corner = HitTestCropHandle(pointer, transform);
+    if (corner >= 0) {
+        auto imageCorner = CropCorner(m_ctx.cropRect, corner);
+        m_ctx.cropAnchor = CropCorner(m_ctx.cropRect, corner ^ 3);
+        m_ctx.cropDragOffset = D2D1::Point2F(imageCorner.x - point.x, imageCorner.y - point.y);
     }
     m_ctx.isSelectingCropRect = true;
     SetCapture(m_ctx.hWnd);
+    SetCursor(LoadCursor(nullptr, corner >= 0 ? IDC_HAND : IDC_CROSS));
     UpdateCropDrag(pt);
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }

@@ -537,6 +537,8 @@ public:
     bool HasCrop() const;
     bool GetCropImageSize(UINT& width, UINT& height);
     D2D1::Matrix3x2F CropWindowTransform(UINT width, UINT height);
+    int HitTestCropHandle(D2D1_POINT_2F pointer, const D2D1::Matrix3x2F& transform) const;
+    bool IsOverCropHandle(POINT pt);
     void StartCropDrag(POINT pt);
     void UpdateCropDrag(POINT pt);
     void DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
