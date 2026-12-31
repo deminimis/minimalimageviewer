@@ -287,6 +287,7 @@ struct AppContext {
     BackgroundColor bgColor = BackgroundColor::Grey;
     std::vector<std::wstring> imageFiles;
     int currentImageIndex = -1;
+    int pendingNavigationIndex = -1;
     float zoomFactor = 1.0f;
     int rotationAngle = 0;
     float offsetX = 0.0f;
@@ -545,7 +546,7 @@ public:
     void SetImageTitleDetails(UINT bitsPerPixel, LONGLONG fileSize = 0);
     void UpdateWindowTitleOnZoom();
     void OpenFileAction();
-    void LoadImageFromFile(const std::wstring& filePath, bool startAtEnd = false);
+    void LoadImageFromFile(const std::wstring& filePath, bool startAtEnd = false, int navigationIndex = -1);
     void FinalizeImageLoad(bool success, int foundIndex);
     void OnImageReady(AppContext::ImageLoadStatus status, int seqId);
     void InvalidateImageLoad();
@@ -644,6 +645,10 @@ private:
     void OnContextMenu(HWND hWnd, POINT pt, bool cropMenu = false);
     void UpdateToolbar(bool updateDpi = false);
     bool CanShowImageDetails() const;
+    bool CanUseCurrentFile() const {
+        return !m_ctx.isLoading && m_ctx.currentImageIndex >= 0 &&
+            static_cast<size_t>(m_ctx.currentImageIndex) < m_ctx.imageFiles.size();
+    }
     void ShowImageDetails();
     static INT_PTR CALLBACK ImageDetailsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
 

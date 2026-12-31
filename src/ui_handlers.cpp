@@ -123,7 +123,9 @@ void ViewerApp::NavigateImage(int direction, bool allowWrap) {
     }
 
     int size = static_cast<int>(m_ctx.imageFiles.size());
-    int targetIndex = m_ctx.currentImageIndex + direction;
+    const int origin = m_ctx.isLoading && m_ctx.pendingNavigationIndex >= 0
+        ? m_ctx.pendingNavigationIndex : m_ctx.currentImageIndex;
+    int targetIndex = origin + direction;
     if (targetIndex < 0 || targetIndex >= size) {
         if (!allowWrap) {
             return;
@@ -131,11 +133,7 @@ void ViewerApp::NavigateImage(int direction, bool allowWrap) {
         targetIndex = (targetIndex + size) % size;
     }
 
-    m_ctx.currentImageIndex = targetIndex;
-    std::wstring title = PathFindFileNameW(m_ctx.imageFiles[targetIndex].c_str());
-    title += L"  [Loading...] - Minimal Image Viewer v" MIV_VERSION;
-    SetWindowTextW(m_ctx.hWnd, title.c_str());
-    LoadImageFromFile(m_ctx.imageFiles[targetIndex], direction < 0);
+    LoadImageFromFile(m_ctx.imageFiles[targetIndex], direction < 0, targetIndex);
 }
 
 void ViewerApp::HandleCommand(WORD cmd) {
@@ -263,7 +261,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_SAVE_AS:       SaveImageAs(); break;
     case IDM_SET_WALLPAPER: SetWallpaper(); break;
     case IDM_OPEN_WITH: {
-        if (m_ctx.currentImageIndex == -1) break;
+        if (!CanUseCurrentFile()) break;
         const std::wstring filePath = m_ctx.loadingFilePath;
         const OPENASINFO openWith = { filePath.c_str(), nullptr, OAIF_EXEC };
         SHOpenWithDialog(m_ctx.hWnd, &openWith);
@@ -374,7 +372,9 @@ void ViewerApp::HandleCommand(WORD cmd) {
         else if (cmd == IDM_SORT_BY_DATE_ASC || cmd == IDM_SORT_BY_DATE_DESC) m_ctx.currentSortCriteria = SortCriteria::ByDateModified;
         else m_ctx.currentSortCriteria = SortCriteria::ByFileSize;
 
-        StartDirectoryScan();
+        // Keep the navigation indices stable until OnImageReady starts the scan.
+        if (m_ctx.isLoading) m_ctx.directoryScanPending = true;
+        else StartDirectoryScan();
         break;
     }
     }
@@ -498,7 +498,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     addAction(hMenu, IDM_SAVE_AS, Act_SaveAs, Tr(StrId::SaveAs));
     AppendMenuW(hMenu, MF_STRING, IDM_SET_WALLPAPER, Tr(StrId::SetWallpaper));
 
-    UINT locationFlags = (m_ctx.currentImageIndex != -1) ? MF_STRING : MF_STRING | MF_GRAYED;
+    UINT locationFlags = CanUseCurrentFile() ? MF_STRING : MF_STRING | MF_GRAYED;
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_WITH, Tr(StrId::OpenWith));
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_LOCATION, Tr(StrId::OpenFileLocation));
     addAction(hMenu, IDM_IMAGE_DETAILS, Act_ImageDetails, L"Image Details…",

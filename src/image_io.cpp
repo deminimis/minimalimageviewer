@@ -425,7 +425,7 @@ HRESULT ViewerApp::CreateDecoderFromFile(const wchar_t* filePath, IWICBitmapDeco
 }
 
 
-void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd) {
+void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd, int navigationIndex) {
     // Shell helpers and folder extraction below require a MAX_PATH-sized path.
     // Reject before cancelling an active load or changing the displayed image.
     if (filePath.empty() || filePath.size() >= MAX_PATH || filePath.find(L'\0') != std::wstring::npos) {
@@ -444,6 +444,12 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd)
         m_ctx.loadStartTime = GetTickCount64();
         SetTimer(m_ctx.hWnd, LOADING_TIMER_ID, 700, nullptr);
         m_ctx.loadingFilePath = filePath;
+        m_ctx.pendingNavigationIndex = navigationIndex;
+        if (navigationIndex >= 0) {
+            std::wstring title = PathFindFileNameW(filePath.c_str());
+            title += L"  [Loading...] - Minimal Image Viewer v" MIV_VERSION;
+            SetWindowTextW(m_ctx.hWnd, title.c_str());
+        }
         m_ctx.imageTitleDetails.clear();
         m_ctx.startAtEnd = startAtEnd;
         m_ctx.currentFilePathOverride.clear();
@@ -1300,6 +1306,10 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
         m_ctx.startupSizeSequence = 0;
         if (!m_ctx.isFullScreen) SizeStartupWindowToImage();
     }
+    if (m_ctx.pendingNavigationIndex >= 0)
+        m_ctx.currentImageIndex = m_ctx.pendingNavigationIndex;
+    else if (m_ctx.imageFiles.empty() || m_ctx.directoryScanPending)
+        m_ctx.currentImageIndex = -1;
     m_ctx.isLoading = false;
 
     if (m_ctx.enableFadeAnimation) {
@@ -1335,7 +1345,7 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
     if (m_ctx.imageFiles.empty() || m_ctx.directoryScanPending) {
         StartDirectoryScan();
     }
-    else {
+    else if (m_ctx.pendingNavigationIndex < 0) {
         // Directory is already cached, update currentImageIndex to dragged file
         auto it = std::ranges::find_if(m_ctx.imageFiles,
             [&](const std::wstring& s) { return _wcsicmp(s.c_str(), m_ctx.loadingFilePath.c_str()) == 0; }

@@ -354,9 +354,7 @@ INT_PTR CALLBACK ViewerApp::ImageDetailsDialogProc(HWND hDlg, UINT message, WPAR
 }
 
 void ViewerApp::ShowImageProperties() {
-    if (m_ctx.currentImageIndex < 0 || m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {
-        return;
-    }
+    if (!CanUseCurrentFile()) return;
 
     std::wstring filePath = m_ctx.imageFiles[m_ctx.currentImageIndex];
 

@@ -185,6 +185,29 @@ int wmain() {
     { wil::unique_hfile file(CreateFileW(fixture.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)); Check(static_cast<bool>(file), "delete fixture"); }
     ctx.askToDelete = false;
+    ctx.isLoading = false;
+    ctx.imageLoadWorkerActive = true; // Keep requests queued without decoding.
+    ctx.imageFiles.push_back(L"C:\\second.bmp");
+    ctx.imageFiles.push_back(L"C:\\third.bmp");
+    ctx.imageFiles.emplace_back(MAX_PATH, L'x');
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_NEXT_IMG, 0);
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_NEXT_IMG, 0);
+    Check(ctx.isLoading && ctx.currentImageIndex == 0 && ctx.loadingFilePath == ctx.imageFiles[2],
+        "rapid navigation advances the request only");
+    before = reports;
+    app.DeleteCurrentImage();
+    Check(reports == before && operationFlags == 0 && ctx.imageFiles.size() == 4,
+        "delete is disabled during navigation");
+    const int pendingSequence = ctx.loadSequenceId;
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_NEXT_IMG, 0);
+    Check(reports == before + 1 && ctx.loadSequenceId == pendingSequence &&
+        ctx.currentImageIndex == 0 && ctx.loadingFilePath == ctx.imageFiles[2],
+        "rejected navigation preserves the displayed image and pending request");
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_PREV_IMG, 0);
+    Check(ctx.loadingFilePath == ctx.imageFiles[1], "reverse navigation uses last accepted target");
+    ctx.pendingImageLoad.reset();
+    ctx.imageLoadWorkerActive = false;
+    ctx.isLoading = false;
     ctx.loadingFilePath = fixture.wstring();
     ctx.imageFiles = { ctx.loadingFilePath };
     auto failedDelete = [&]() {
@@ -204,9 +227,36 @@ int wmain() {
         "explicit recycling and undo with early error handling");
     before = reports;
     itemResult = COPYENGINE_S_DONT_PROCESS_CHILDREN;
-    app.DeleteCurrentImage();
-    Check(reports == before && ctx.imageFiles.empty() && ctx.currentImageIndex == -1 && ctx.loadingFilePath.empty(),
-        "successful recycling with a Shell success code removes image");
+    for (bool animated : { true, false }) {
+        ctx.loadingFilePath = fixture.wstring();
+        ctx.imageFiles = { ctx.loadingFilePath };
+        ctx.currentImageIndex = 0;
+        if (animated) {
+            ctx.isAnimated = true;
+            ctx.animationDeadline = std::chrono::steady_clock::now();
+            ctx.animationCompositePending = true;
+            ctx.animationFrameDelays = { 100, 100 };
+        }
+        else {
+            ctx.isSvg = true;
+            ctx.svgData.ptr = std::make_shared<BYTE[]>(1);
+            ctx.svgData.len = 1;
+        }
+        const int scan = ++ctx.directoryScanId;
+        ctx.directoryScanPending = true;
+        ctx.stagedDirectoryScanId = scan;
+        ctx.stagedImageFiles = ctx.imageFiles;
+        const int load = ctx.loadSequenceId;
+        app.DeleteCurrentImage();
+        Check(reports == before && ctx.imageFiles.empty() && ctx.currentImageIndex == -1 && ctx.loadingFilePath.empty(),
+            "successful recycling with a Shell success code removes image");
+        Check(!ctx.isAnimated && !ctx.animationCompositePending && ctx.animationFrameDelays.empty() &&
+            ctx.animationDeadline == std::chrono::steady_clock::time_point{}, "last deletion stops animation");
+        Check(!ctx.isSvg && ctx.svgData.empty(), "last deletion clears SVG");
+        app.OnDirReady(scan);
+        Check(ctx.loadSequenceId != load && ctx.directoryScanId != scan && !ctx.directoryScanPending &&
+            ctx.stagedImageFiles.empty() && ctx.imageFiles.empty(), "late scan cannot restore deleted image");
+    }
     Check(std::filesystem::exists(fixture), "mock operations never delete real files");
     std::filesystem::remove(fixture);
     DestroyWindow(ctx.hWnd);

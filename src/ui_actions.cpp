@@ -74,7 +74,7 @@ void ViewerApp::OpenFileAction() {
 }
 
 void ViewerApp::DeleteCurrentImage() {
-    if (m_ctx.currentImageIndex < 0 || m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) return;
+    if (!CanUseCurrentFile()) return;
 
     if (m_ctx.askToDelete) {
         if (MessageBoxW(m_ctx.hWnd, Tr(StrId::ConfirmDelete), Tr(StrId::ConfirmDeleteTitle), MB_YESNO | MB_ICONWARNING) != IDYES) {
@@ -109,20 +109,20 @@ void ViewerApp::DeleteCurrentImage() {
     m_ctx.imageFiles.erase(m_ctx.imageFiles.begin() + m_ctx.currentImageIndex);
 
     if (m_ctx.imageFiles.empty()) {
+        // No replacement load will invalidate outstanding image and folder results.
+        InvalidateImageLoad();
+        m_ctx.directoryScanPending = false;
+        m_ctx.pendingNavigationIndex = -1;
+        KillTimer(m_ctx.hWnd, LOADING_TIMER_ID);
         ClearCrop();
         m_ctx.isCropMode = false;
-        m_ctx.currentImageIndex = -1;
-        {
-            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-            m_ctx.wicConverter = nullptr;
-            m_ctx.wicConverterOriginal = nullptr;
-            m_ctx.isDownscaled = false;
-            m_ctx.d2dBitmap = nullptr;
-            m_ctx.loadingFilePath = L"";
-            m_ctx.imageTitleDetails.clear();
-        }
-        InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
-        SetWindowTextW(m_ctx.hWnd, L"Minimal Image Viewer v" MIV_VERSION);
+        m_ctx.isFading = false;
+        m_ctx.loadingFilePath.clear();
+        m_ctx.currentFilePathOverride.clear();
+        m_ctx.imageProperties = {};
+        m_ctx.imageAttributes = {};
+        m_ctx.isOsdCacheValid = false;
+        FinalizeImageLoad(false, -1);
     }
     else {
         if (m_ctx.currentImageIndex >= static_cast<int>(m_ctx.imageFiles.size())) {
@@ -279,7 +279,7 @@ void ViewerApp::HandlePaste() {
 }
 
 void ViewerApp::OpenFileLocationAction() {
-    if (m_ctx.loadingFilePath.empty()) return;
+    if (!CanUseCurrentFile()) return;
     PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(m_ctx.loadingFilePath.c_str());
     if (pidl) {
         SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
