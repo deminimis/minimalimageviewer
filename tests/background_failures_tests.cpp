@@ -11,7 +11,13 @@ static int WINAPI Report(HWND, LPCWSTR, LPCWSTR, UINT);
 #define MessageBoxW Report
 #define TrySubmitThreadpoolCallback Submit
 #include "../src/image_io.cpp"
+static std::wstring pngDestination;
+static BOOL ChoosePng(OPENFILENAMEW* dialog) {
+    return wcscpy_s(dialog->lpstrFile, dialog->nMaxFile, pngDestination.c_str()) == 0;
+}
+#define GetSaveFileNameW ChoosePng
 #include "../src/image_edit.cpp"
+#undef GetSaveFileNameW
 #undef TrySubmitThreadpoolCallback
 #undef PostMessageW
 #undef MessageBoxW
@@ -202,7 +208,37 @@ int wmain() {
     heldCallback(nullptr, heldContext); Wait(ctx);
     ctx.isShuttingDown = false;
     Check(std::filesystem::file_size(savePath) == 8, "shutdown cancellation preserves destination");
+    ctx.loadingFilePath = savePath;
+    ctx.lastWriteTime = {};
+    app.SaveImage();
+    const auto firstCallback = heldCallback;
+    const auto firstContext = heldContext;
+    app.SaveImage();
+    firstCallback(nullptr, firstContext);
+    Check(std::filesystem::file_size(savePath) == 8, "superseded save skips commit");
+    heldCallback(nullptr, heldContext); Wait(ctx);
+    Completion(ctx.hWnd, WM_APP_IO_READY);
+    Check(!ctx.lastWriteTime.dwHighDateTime, "worker leaves UI timestamp alone");
+    ctx.loadingFilePath = L"other.png";
+    app.OnIoReady();
+    Check(!ctx.lastWriteTime.dwHighDateTime, "navigation rejects stale timestamp");
+    ctx.loadingFilePath = savePath;
     app.SaveImage(); heldCallback(nullptr, heldContext); Wait(ctx);
+    Completion(ctx.hWnd, WM_APP_IO_READY);
+    app.OnIoReady();
+    WIN32_FILE_ATTRIBUTE_DATA savedAttributes{};
+    Check(GetFileAttributesExW(savePath.c_str(), GetFileExInfoStandard, &savedAttributes) &&
+        CompareFileTime(&ctx.lastWriteTime, &savedAttributes.ftLastWriteTime) == 0,
+        "UI applies current save timestamp");
+    pngDestination = savePath + L".copy.png";
+    ctx.imageFiles[0] = ctx.loadingFilePath = savePath + L".webp";
+    app.SaveImage(); heldCallback(nullptr, heldContext); Wait(ctx);
+    MSG command{};
+    Check(std::filesystem::exists(pngDestination) &&
+        !PeekMessageW(&command, ctx.hWnd, WM_COMMAND, WM_COMMAND, PM_REMOVE),
+        "PNG copy leaves edits in view without posting refresh");
+    std::filesystem::remove(pngDestination);
+    ctx.imageFiles[0] = ctx.loadingFilePath = savePath;
     ComPtr<IWICBitmapDecoder> savedDecoder;
     Check(SUCCEEDED(ctx.wicFactory->CreateDecoderFromFilename(savePath.c_str(), nullptr, GENERIC_READ,
         WICDecodeMetadataCacheOnDemand, &savedDecoder)), "save recovers after failed jobs");

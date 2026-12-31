@@ -194,6 +194,10 @@ struct ImageIoResult {
 struct ImageIoState {
     std::mutex mutex;
     HWND window = nullptr;
+    uint64_t latestSaveId = 0;
+    int savedSequence = -1;
+    std::wstring savedPath;
+    FILETIME savedWriteTime{};
     std::optional<ImageIoResult> results[3]; // metadata, refresh, export
 };
 struct ExportSnapshot {

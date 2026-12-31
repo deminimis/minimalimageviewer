@@ -269,8 +269,12 @@ void ViewerApp::SaveImage() try {
 
 
     auto queueSave = [this](ComPtr<IWICBitmapSource> source, std::shared_ptr<BYTE[]> fileMemory,
-        const std::wstring& path, const std::wstring& tempPath, const GUID& format,
-        DWORD moveFlags, uint64_t saveId, bool refresh) {
+        const std::wstring& path, const GUID& format, DWORD moveFlags, bool pngCopy) {
+        static std::atomic<uint64_t> nextSaveId{0};
+        const uint64_t saveId = ++nextSaveId;
+        const std::wstring tempPath = path + L"." + std::to_wstring(GetCurrentProcessId()) +
+            L"." + std::to_wstring(saveId) + L".tmp_save";
+        const int sequence = m_ctx.loadSequenceId;
         // Installed before copying job captures or registering the request.
         auto cleanup = [&]() noexcept {
             DeleteFileW(tempPath.c_str());
@@ -292,7 +296,7 @@ void ViewerApp::SaveImage() try {
             s_pendingSaves[path] = saveId;
         }
         const bool submitted = m_ctx.RunBackgroundTask(
-            [this, source, fileMemory, path, tempPath, format, moveFlags, saveId, refresh]() {
+            [this, source, fileMemory, path = std::wstring(path), tempPath, format, moveFlags, saveId, pngCopy, sequence]() mutable {
                 // A temporary file is removed on success, supersession, or exception.
                 auto removeTemp = wil::scope_exit([&] { DeleteFileW(tempPath.c_str()); });
                 {
@@ -315,13 +319,18 @@ void ViewerApp::SaveImage() try {
                 }
                 if (!saved) {
                     PostMessageW(m_ctx.hWnd, WM_APP_PNG_SAVE_FAILED, 0, 0);
-                } else if (refresh) {
-                    PostMessageW(m_ctx.hWnd, WM_COMMAND, IDM_REFRESH, 0);
-                } else {
+                } else if (!pngCopy) {
                     WIN32_FILE_ATTRIBUTE_DATA attributes{};
-                    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes)) {
-                        m_ctx.lastWriteTime = attributes.ftLastWriteTime;
-                    }
+                    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes)) return;
+                    auto& state = *m_ctx.ioState;
+                    std::lock_guard lock(state.mutex);
+                    // Workers can finish querying attributes out of commit order.
+                    if (sequence != m_ctx.loadSequenceId || saveId <= state.latestSaveId) return;
+                    state.latestSaveId = saveId;
+                    state.savedSequence = sequence;
+                    state.savedPath = std::move(path);
+                    state.savedWriteTime = attributes.ftLastWriteTime;
+                    PostMessageW(m_ctx.hWnd, WM_APP_IO_READY, 0, 0);
                 }
             }, failed);
         if (submitted) rejected.release();
@@ -364,10 +373,8 @@ void ViewerApp::SaveImage() try {
         }
 
         const std::wstring finalPath = newPath;
-        const uint64_t saveId = GetTickCount64();
-        const std::wstring tempPath = finalPath + L"." + std::to_wstring(saveId) + L".tmp_save";
         const DWORD moveFlags = GetFileAttributesW(finalPath.c_str()) == INVALID_FILE_ATTRIBUTES ? 0 : MOVEFILE_REPLACE_EXISTING;
-        queueSave(source, fileMemory, finalPath, tempPath, GUID_ContainerFormatPng, moveFlags, saveId, true);
+        queueSave(source, fileMemory, finalPath, GUID_ContainerFormatPng, moveFlags, true);
         return;
     }
 
@@ -388,11 +395,8 @@ void ViewerApp::SaveImage() try {
         return;
     }
 
-    uint64_t saveId = GetTickCount64();
-    std::wstring tempPath = originalPath + L"." + std::to_wstring(saveId) + L".tmp_save";
-
-    queueSave(source, m_ctx.rawFileData.ptr, originalPath, tempPath, containerFormat,
-        MOVEFILE_REPLACE_EXISTING, saveId, false);
+    queueSave(source, m_ctx.rawFileData.ptr, originalPath, containerFormat,
+        MOVEFILE_REPLACE_EXISTING, false);
 } catch (...) {
     MessageBoxW(m_ctx.hWnd, L"Could not start saving the image. There may not be enough memory or system resources.",
         L"Save Error", MB_OK | MB_ICONERROR);
@@ -829,6 +833,12 @@ void ViewerApp::OnIoReady() {
     std::optional<ImageIoResult> results[3];
     {
         std::lock_guard lock(m_ctx.ioState->mutex);
+        auto& state = *m_ctx.ioState;
+        if (!state.savedPath.empty()) {
+            if (state.savedSequence == m_ctx.loadSequenceId && state.savedPath == m_ctx.loadingFilePath)
+                m_ctx.lastWriteTime = state.savedWriteTime;
+            state.savedPath.clear();
+        }
         for (int i = 0; i < 3; ++i) results[i].swap(m_ctx.ioState->results[i]);
     }
     for (int i = 0; i < 3; ++i) {
