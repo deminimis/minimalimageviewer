@@ -37,7 +37,7 @@ for filename in ('image_drawing.cpp', 'ui_handlers.cpp'):
 vswhere = Path('C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe')
 vs = subprocess.check_output([str(vswhere), '-latest', '-property', 'installationPath'], text=True).strip()
 arch = 'x86' if platform == 'Win32' else 'x64'
-objdir = root / 'out' / ('gpu-after-obj' if platform == 'x64' else 'gpu-win32-obj')
+objdir = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else root / 'out' / ('gpu-after-obj' if platform == 'x64' else 'gpu-win32-obj')
 objects = [p for p in objdir.glob('*.obj') if p.stem not in ('image_drawing', 'ui_handlers')]
 assert objects, 'Build the matching release application first'
 cmd = ['@echo off', f'call "{vs}/Common7/Tools/VsDevCmd.bat" -arch={arch} -host_arch=x64 >nul',

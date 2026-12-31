@@ -17,12 +17,22 @@ in the [README](../README.md), and the release overview is in the
 | HDR scanline decoding, pixel parity, and memory measurements | [HDR profile](hdr_profile.md) |
 | Bundled decoder version, accepted formats, and decoder regressions | [stb decoder review](stb_decoder_review.md) |
 
-Follow each note's build and link instructions from the repository root using a
-Visual Studio native tools prompt for the matching architecture. Some tests
-include implementation files for fault injection and must exclude those same
-application objects when linking. There is no single command here that runs all
-suites. Test executables and fixtures require no additional runtime dependency
-in the shipped viewer.
+## Running CI locally
+
+For pushes and pull requests to `main`, [CI](../.github/workflows/ci.yml)
+builds Release for x64 and Win32 and runs the C++ suites on x64. To reproduce
+the checks from the repository root, use PowerShell 7.4 or newer in a Visual
+Studio 2026 x64 native tools environment with NuGet and Python 3 on PATH.
+
+```powershell
+nuget restore src/packages.config -PackagesDirectory packages -NonInteractive
+./scripts/ci.ps1
+./scripts/ci.ps1 -Platform Win32
+```
+
+The default command builds x64 and runs the tests. The GPU recovery test
+opens a window. The Win32 command only builds the viewer. Outputs go under
+`out/<platform>/`. See the individual notes for profiling and manual checks.
 
 Recorded results belong to the changes and build variants described in each
 note; they are not a fresh test run of every subsequent working-tree change.

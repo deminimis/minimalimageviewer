@@ -79,7 +79,7 @@ int wmain() {
     Check(SUCCEEDED(ctx.wicFactory->CreateBitmapFromMemory(1, 1, GUID_WICPixelFormat32bppPBGRA, 4, 4, const_cast<BYTE*>(pixel), &bitmap)), "bitmap");
     const auto png = folder / L"small.png";
     ExportSnapshot snapshot;
-    snapshot.source = bitmap; snapshot.sourceWidth = 1; snapshot.sourceHeight = 1;
+    snapshot.source = bitmap;
     Check(app.StartExport(snapshot, png.wstring(), GUID_ContainerFormatPng, false), "PNG fixture submit");
     Check(SUCCEEDED(WaitExport(app).hr), "PNG fixture");
     std::ifstream input(png, std::ios::binary);
