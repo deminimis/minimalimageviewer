@@ -80,8 +80,7 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 
 ## ✨ Features
 
-This README describes the current source tree, including unreleased changes. See
-[changes since v2.1.0](CHANGELOG.md) for the release overview and
+See the [v2.1.1 changelog](CHANGELOG.md#211) for the release overview and
 [validation notes](tests/README.md) for developer checks and measurements.
 
 ### 🖼️ Image Support 
@@ -245,11 +244,8 @@ scroll step apply to the current session.
 
 - Built-in EXIF + file metadata parsing
 - The window title includes dimensions, bit depth when available, aspect ratio, file size, zoom percentage, and the current animation frame
-- Toggle OSD (`I`) showing:
-  - Format, resolution, DPI
-  - File size, attributes
-  - Camera data (ISO, aperture, exposure)
-  - Author / software
+- Toggle the compact OSD (`I`) for dimensions, format, file size, bit depth, and basic capture settings when available.
+- Open **Image Details** from the context menu or with `Alt+Enter` to scroll through all supported file and photo metadata, including lens, exposure, GPS, and copyright. Missing fields are listed at the bottom. Use **Copy All** to copy the full list, or select and copy individual lines.
 - File details are cached; optional camera and Shell metadata arrive in the background
 
 ---

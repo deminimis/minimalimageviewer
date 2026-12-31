@@ -1,3 +1,3 @@
 #pragma once
 
-#define MIV_VERSION L"2.1.0"
+#define MIV_VERSION L"2.1.1"

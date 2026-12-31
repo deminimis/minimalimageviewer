@@ -113,7 +113,7 @@ enum ActionID {
     Act_CenterImage, Act_ToggleOSD, Act_PlayPause, Act_ResumeAnim,
     Act_AnimNext, Act_AnimPrev, Act_AnimFirst, Act_ContextMenu, Act_Slideshow,
     Act_Resize, Act_Preferences, Act_SortNameAsc, Act_SortNameDesc, Act_SortDateAsc,
-    Act_SortDateDesc, Act_SortSizeAsc, Act_SortSizeDesc, Act_ToggleZoom,
+    Act_SortDateDesc, Act_SortSizeAsc, Act_SortSizeDesc, Act_ToggleZoom, Act_ImageDetails,
     Act_Count
 };
 
@@ -150,6 +150,33 @@ public:
     std::wstring author = L"N/A";
     std::wstring copyright = L"N/A";
     std::wstring lensModel = L"N/A";
+    std::wstring lensMake = L"N/A";
+    std::wstring digitalZoom = L"N/A";
+    std::wstring subjectDistance = L"N/A";
+    std::wstring contrast = L"N/A";
+    std::wstring saturation = L"N/A";
+    std::wstring sharpness = L"N/A";
+    std::wstring lightSource = L"N/A";
+    std::wstring maxAperture = L"N/A";
+    std::wstring exifVersion = L"N/A";
+    std::wstring cameraSerial = L"N/A";
+    std::wstring gpsCoordinates = L"N/A";
+    std::wstring gpsAltitude = L"N/A";
+    std::wstring title;
+    std::wstring subject;
+    std::wstring comment;
+    std::wstring keywords;
+    std::wstring rating;
+    std::wstring colorSpace;
+    std::wstring compression;
+    std::wstring brightness;
+    std::wstring gainControl;
+    std::wstring flashEnergy;
+    std::wstring flashMake;
+    std::wstring flashModel;
+    std::wstring gpsDate;
+    std::wstring gpsDirection;
+    std::wstring gpsSpeed;
 };
 
 // Jobs own their inputs and this mailbox; they never retain the window or app object.
@@ -310,7 +337,7 @@ struct AppContext {
     FastByteBuffer svgData;
     ComPtr<ID2D1SvgDocument> svgDocument = nullptr;
 
-    HWND hPropsWnd = nullptr;
+    HWND hDetailsDialog = nullptr;
 
     struct AnimationFrameMetadata {
         UINT delay = 100;
@@ -589,7 +616,6 @@ public:
     static INT_PTR CALLBACK PreferencesDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK KeybindingsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
     static INT_PTR CALLBACK ZoomDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
-    static LRESULT CALLBACK PropsWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
 
     // A null result with animationCompositePending set requires another batch after yielding.
     ComPtr<IWICBitmapSource> GetCompositedAnimationFrame(UINT targetIndex);
@@ -614,6 +640,9 @@ private:
     void UpdateAcceleratorTable();
     void OnContextMenu(HWND hWnd, POINT pt, bool cropMenu = false);
     void UpdateToolbar(bool updateDpi = false);
+    bool CanShowImageDetails() const;
+    void ShowImageDetails();
+    static INT_PTR CALLBACK ImageDetailsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam);
 
     // Drawing Helpers
     void DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomInset);

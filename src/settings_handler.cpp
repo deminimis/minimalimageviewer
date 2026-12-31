@@ -51,6 +51,7 @@ constexpr struct BindingAction {
     { L"SortSizeAsc", IDM_SORT_BY_SIZE_ASC, 0 },
     { L"SortSizeDesc", IDM_SORT_BY_SIZE_DESC, 0 },
     { L"ToggleZoom", IDM_TOGGLE_ZOOM, 'Z' },
+    { L"ImageDetails", IDM_IMAGE_DETAILS, MAKEWORD(VK_RETURN, HOTKEYF_ALT) },
 };
 static_assert(ARRAYSIZE(actions) == Act_Count);
 

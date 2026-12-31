@@ -14,7 +14,7 @@
   <Identity
     Name="Deminimis.MinimalImageViewer"
     Publisher="CN=8A3AF7F7-A4A4-4C5E-8D57-58F683308F46"
-    Version="2.1.0.0" />
+    Version="2.1.1.0" />
 
   <Properties>
     <DisplayName>Minimal Image Viewer</DisplayName>

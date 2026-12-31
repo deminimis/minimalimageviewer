@@ -10,7 +10,7 @@ std::wstring GetPropertyString(IPropertyStore* pStore, REFPROPERTYKEY key) {
     wil::unique_prop_variant propValue;
     std::wstring val = L"N/A";
 
-    if (SUCCEEDED(pStore->GetValue(key, &propValue))) {
+    if (SUCCEEDED(pStore->GetValue(key, &propValue)) && propValue.vt != VT_EMPTY && propValue.vt != VT_NULL) {
         wil::unique_cotaskmem_string pszDisplayValue;
         if (SUCCEEDED(PSFormatForDisplayAlloc(key, propValue, PDFF_DEFAULT, &pszDisplayValue))) {
             if (pszDisplayValue && wcslen(pszDisplayValue.get()) > 0) {

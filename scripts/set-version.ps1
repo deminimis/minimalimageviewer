@@ -12,8 +12,8 @@ $resourceVersion = ($versionParts + '0') -join ', '
 
 $resourcePath = Join-Path $repoRoot 'src\Resource.rc'
 $resource = [System.IO.File]::ReadAllText($resourcePath)
-$resource = [regex]::Replace($resource, '(?m)^FILEVERSION\s+\d+,\s*\d+,\s*\d+,\s*\d+$', "FILEVERSION $resourceVersion")
-$resource = [regex]::Replace($resource, '(?m)^PRODUCTVERSION\s+\d+,\s*\d+,\s*\d+,\s*\d+$', "PRODUCTVERSION $resourceVersion")
+$resource = [regex]::Replace($resource, '(?m)^FILEVERSION\s+\d+,\s*\d+,\s*\d+,\s*\d+(?=\r?$)', "FILEVERSION $resourceVersion")
+$resource = [regex]::Replace($resource, '(?m)^PRODUCTVERSION\s+\d+,\s*\d+,\s*\d+,\s*\d+(?=\r?$)', "PRODUCTVERSION $resourceVersion")
 $resource = [regex]::Replace($resource, '(?m)^(VALUE "(?:FileVersion|ProductVersion)", ")\d+\.\d+\.\d+\.\d+("\s*)$', "`${1}$numericVersion`${2}")
 [System.IO.File]::WriteAllText($resourcePath, $resource)
 

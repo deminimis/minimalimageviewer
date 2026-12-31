@@ -271,6 +271,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
     }
     case IDM_OPEN_LOCATION: OpenFileLocationAction(); break;
     case IDM_PROPERTIES:    ShowImageProperties(); break;
+    case IDM_IMAGE_DETAILS: ShowImageDetails(); break;
     case IDM_SLIDESHOW:
         m_ctx.isSlideshowActive = !m_ctx.isSlideshowActive;
         if (m_ctx.isSlideshowActive) {
@@ -500,6 +501,8 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     UINT locationFlags = (m_ctx.currentImageIndex != -1) ? MF_STRING : MF_STRING | MF_GRAYED;
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_WITH, Tr(StrId::OpenWith));
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_LOCATION, Tr(StrId::OpenFileLocation));
+    addAction(hMenu, IDM_IMAGE_DETAILS, Act_ImageDetails, L"Image Details…",
+        CanShowImageDetails() ? MF_STRING : MF_STRING | MF_GRAYED);
     AppendMenuW(hMenu, locationFlags, IDM_PROPERTIES, Tr(StrId::Properties));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -558,6 +561,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         return DefWindowProc(hWnd, message, wParam, lParam);
     case WM_APP_IO_READY:
         OnIoReady();
+        if (m_ctx.hDetailsDialog) PostMessageW(m_ctx.hDetailsDialog, WM_APP_IO_READY, 0, 0);
         break;
     case WM_APP_IMAGE_READY:
         OnImageReady(static_cast<AppContext::ImageLoadStatus>(wParam), static_cast<int>(lParam));
@@ -956,9 +960,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             m_ctx.detailDecode->notifyWindow = nullptr;
         }
         KillTimer(m_ctx.hWnd, AUTO_REFRESH_TIMER_ID);
-        if (m_ctx.hPropsWnd) {
-            DestroyWindow(m_ctx.hPropsWnd);
-        }
+        if (m_ctx.hDetailsDialog) EndDialog(m_ctx.hDetailsDialog, IDCANCEL);
         if (!m_ctx.isFullScreen) {
             m_ctx.windowPlacement.length = sizeof(WINDOWPLACEMENT);
             GetWindowPlacement(m_ctx.hWnd, &m_ctx.windowPlacement);

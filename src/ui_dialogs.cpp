@@ -491,7 +491,7 @@ static const wchar_t* ActionNames[] = {
     L"Next Frame", L"Previous Frame", L"First Frame", L"Open Context Menu", L"Toggle Slideshow",
     L"Resize Image", L"Preferences", L"Sort by Name (Ascending)", L"Sort by Name (Descending)",
     L"Sort by Date (Ascending)", L"Sort by Date (Descending)", L"Sort by Size (Ascending)",
-    L"Sort by Size (Descending)", L"Toggle Fit / Actual Size"
+    L"Sort by Size (Descending)", L"Toggle Fit / Actual Size", L"Image Details"
 };
 static_assert(ARRAYSIZE(ActionNames) == Act_Count);
 

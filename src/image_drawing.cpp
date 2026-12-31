@@ -221,12 +221,27 @@ void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomIns
         }
 
         std::wstring osdText = props.dimensions + L"  ·  " + props.imageFormat + L"\n";
-        osdText += L"Aspect Ratio: " + props.aspectRatio + L"   Orientation: " + props.orientation + L"\n";
-        osdText += L"Bit Depth: " + props.bitDepth + L"   DPI: " + props.dpi + L"\n\n";
-        osdText += L"File Size: " + props.fileSize + L"\n";
-        osdText += L"Attributes: " + props.attributes + L"\n";
-        osdText += L"F-stop: " + props.fStop + L"  Exposure: " + props.exposureTime + L"  ISO: " + props.iso + L"\n";
-        osdText += L"Author: " + props.author + L"  Software: " + props.software;
+        auto appendField = [&](const wchar_t* label, const std::wstring& value) {
+            if (value.empty() || value == L"N/A") return;
+            if (osdText.back() != L'\n') osdText += L"  ";
+            osdText += label;
+            osdText += value;
+        };
+        auto endRow = [&] {
+            if (osdText.back() != L'\n') osdText += L'\n';
+        };
+
+        appendField(L"", props.fileSize);
+        appendField(L"", props.bitDepth);
+        endRow();
+        appendField(L"", props.cameraModel.empty() || props.cameraModel == L"N/A"
+            ? props.cameraMake : props.cameraModel);
+        appendField(L"", props.dateTaken);
+        endRow();
+        appendField(L"", props.fStop);
+        appendField(L"", props.exposureTime);
+        appendField(L"ISO: ", props.iso);
+        if (osdText.back() == L'\n') osdText.pop_back();
 
         m_ctx.cachedOsdText = std::move(osdText);
         m_ctx.isOsdCacheValid = true;
@@ -238,7 +253,7 @@ void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomIns
         if (FAILED(m_ctx.writeFactory->CreateTextLayout(m_ctx.cachedOsdText.c_str(),
             static_cast<UINT32>(m_ctx.cachedOsdText.size()), m_ctx.textFormat.Get(),
             textWidth, size.height, &m_ctx.osdLayout))) return;
-        const auto headingLength = static_cast<UINT32>(m_ctx.cachedOsdText.find(L'\n'));
+        const auto headingLength = static_cast<UINT32>(std::min(m_ctx.cachedOsdText.find(L'\n'), m_ctx.cachedOsdText.size()));
         m_ctx.osdLayout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, { 0, headingLength });
         if (FAILED(m_ctx.osdLayout->GetMetrics(&m_ctx.osdMetrics))) {
             m_ctx.osdLayout.Reset();

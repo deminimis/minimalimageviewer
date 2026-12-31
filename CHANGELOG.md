@@ -1,11 +1,8 @@
 # Changelog
 
-## Unreleased — since v2.1.0
+## 2.1.1
 
-This overview covers commits after the local `v2.1.0` tag and the current working
-tree. It does not assign a new release number or imply that these changes are
-already in the GitHub or Microsoft Store downloads. Usage details are in the
-[README](README.md).
+Usage details are in the [README](README.md).
 
 ### Viewing and navigation
 
@@ -29,6 +26,8 @@ already in the GitHub or Microsoft Store downloads. Usage details are in the
   Adjacent-image preloading remains disabled.
 - Preferences now group appearance, navigation, and behavior settings, with
   native scrollbars for smaller screens and high display scaling.
+- Added **Image Details** (`Alt+Enter`) for file and photo metadata, with options
+  to copy the full list or selected lines. The compact OSD shows the essentials.
 
 ### Crop, resize, and file operations
 
