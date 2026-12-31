@@ -187,11 +187,16 @@ int wmain() {
     ctx.askToDelete = false;
     ctx.loadingFilePath = fixture.wstring();
     ctx.imageFiles = { ctx.loadingFilePath };
+    ctx.isSvg = true;
+    ctx.svgData.allocate(1);
+    ctx.isLoading = true;
+    ctx.pendingImageLoad.emplace(AppContext::ImageLoadRequest{ ctx.loadSequenceId, ctx.loadingFilePath });
     auto failedDelete = [&]() {
         const int previous = reports;
         app.DeleteCurrentImage();
         Check(reports == previous + 1 && ctx.imageFiles.size() == 1 && ctx.currentImageIndex == 0 &&
-            ctx.loadingFilePath == fixture.wstring(), "failed recycling reports error and preserves image");
+            ctx.loadingFilePath == fixture.wstring() && ctx.isSvg && ctx.isLoading,
+            "failed recycling reports error and preserves image");
     };
     canRecycle = false; failedDelete(); canRecycle = true;
     performResult = E_ACCESSDENIED; failedDelete(); performResult = S_OK;
@@ -202,9 +207,29 @@ int wmain() {
     Check((operationFlags & (FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_NOERRORUI | FOFX_EARLYFAILURE)) ==
         (FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_NOERRORUI | FOFX_EARLYFAILURE),
         "explicit recycling and undo with early error handling");
+    const int loading = ctx.loadSequenceId;
+    app.DeleteCurrentImage();
+    Check(!ctx.isSvg && ctx.svgData.empty() && !ctx.isLoading && !ctx.pendingImageLoad && ctx.loadSequenceId != loading,
+        "last deletion clears SVG and cancels pending load");
+
+    ctx.loadingFilePath = fixture.wstring();
+    ctx.imageFiles = { ctx.loadingFilePath };
+    ctx.currentImageIndex = 0;
+    ctx.isAnimated = true;
+    ctx.isFading = true;
+    ctx.animationFrameDelays = { 100, 100 };
+    app.StartAnimationTimer();
+    const int scanId = ctx.directoryScanId;
+    ctx.directoryScanPending = true;
+    ctx.stagedDirectoryScanId = scanId;
+    ctx.stagedImageFiles = ctx.imageFiles;
     before = reports;
     itemResult = COPYENGINE_S_DONT_PROCESS_CHILDREN;
     app.DeleteCurrentImage();
+    app.OnDirReady(scanId);
+    Check(ctx.imageFiles.empty() && !ctx.directoryScanPending, "late folder scan cannot restore deleted image");
+    Check(!ctx.isAnimated && !ctx.isFading && ctx.animationFrameDelays.empty() &&
+        ctx.animationDeadline == std::chrono::steady_clock::time_point{}, "last deletion stops animation");
     Check(reports == before && ctx.imageFiles.empty() && ctx.currentImageIndex == -1 && ctx.loadingFilePath.empty(),
         "successful recycling with a Shell success code removes image");
     Check(std::filesystem::exists(fixture), "mock operations never delete real files");

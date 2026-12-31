@@ -114,10 +114,12 @@ void ViewerApp::DeleteCurrentImage() {
         m_ctx.currentImageIndex = -1;
         {
             std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-            m_ctx.wicConverter = nullptr;
-            m_ctx.wicConverterOriginal = nullptr;
-            m_ctx.isDownscaled = false;
-            m_ctx.d2dBitmap = nullptr;
+            InvalidateImageLoad();
+            m_ctx.directoryScanPending = false;
+            KillTimer(m_ctx.hWnd, LOADING_TIMER_ID);
+            m_ctx.isLoading = false;
+            m_ctx.isFading = false;
+            ResetFileImage();
             m_ctx.loadingFilePath = L"";
             m_ctx.imageTitleDetails.clear();
         }
