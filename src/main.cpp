@@ -83,7 +83,9 @@ const wchar_t* ParseLaunchOptions(const wchar_t* commandLine, LaunchOptions& opt
     if (first == tail.npos) return nullptr;
 
     // Explorer and older scripts pass one path as the entire command-line tail.
-    if (!tail.substr(first).starts_with(L"--")) {
+    tail.remove_prefix(first);
+    if (!tail.starts_with(L"--")) {
+        tail = tail.substr(0, tail.find_last_not_of(L" \t") + 1);
         if (tail.size() >= 2 && tail.front() == L'"' && tail.back() == L'"') {
             tail = tail.substr(1, tail.size() - 2);
         }
@@ -324,7 +326,6 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     );
     if (!m_ctx.hWnd) {
         MessageBoxW(nullptr, L"Failed to create window.", L"Error", MB_OK | MB_ICONERROR);
-        CoUninitialize();
         return 1;
     }
 

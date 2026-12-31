@@ -752,6 +752,14 @@ void ViewerApp::RotateImage(bool clockwise) {
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
     m_ctx.rotationAngle += clockwise ? 90 : -90;
     m_ctx.rotationAngle = (m_ctx.rotationAngle % 360 + 360) % 360;
+    if (m_ctx.isCropMode && m_ctx.cropRatio.cx != m_ctx.cropRatio.cy) {
+        SIZE ratio = { m_ctx.cropRatio.cy, m_ctx.cropRatio.cx };
+        UINT width, height;
+        if (GetCropImageSize(width, height)) {
+            if (width < static_cast<UINT>(ratio.cx) || height < static_cast<UINT>(ratio.cy)) ratio = {};
+            SetCropRatio(ratio, width, height, true);
+        }
+    }
     if (m_ctx.readingFit) FitReadingPage(ReadingPosition::Top);
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }

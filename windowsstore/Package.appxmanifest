@@ -66,6 +66,11 @@
 						<uap:FileType>.svg</uap:FileType>
 						<uap:FileType>.qoi</uap:FileType>
 						<uap:FileType>.hdr</uap:FileType>
+						<uap:FileType>.tga</uap:FileType>
+						<uap:FileType>.psd</uap:FileType>
+						<uap:FileType>.ppm</uap:FileType>
+						<uap:FileType>.pgm</uap:FileType>
+						<uap:FileType>.pnm</uap:FileType>
 						<uap:FileType>.tiff</uap:FileType>
 						<uap:FileType>.tif</uap:FileType>
 						<uap:FileType>.cr2</uap:FileType>

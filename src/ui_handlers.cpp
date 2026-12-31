@@ -136,6 +136,31 @@ void ViewerApp::NavigateImage(int direction, bool allowWrap) {
     LoadImageFromFile(m_ctx.imageFiles[targetIndex], direction < 0, targetIndex);
 }
 
+void ViewerApp::SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating) {
+    auto& rect = m_ctx.cropRect;
+    if (ratio.cx && HasCrop()) {
+        const float ratioWidth = static_cast<float>(ratio.cx);
+        const float ratioHeight = static_cast<float>(ratio.cy);
+        float availableWidth = rect.right - rect.left;
+        float availableHeight = rect.bottom - rect.top;
+        // Preserve the selection size through quarter turns whenever it fits.
+        if (rotating) {
+            std::swap(availableWidth, availableHeight);
+            availableWidth = std::min(availableWidth, static_cast<float>(width));
+            availableHeight = std::min(availableHeight, static_cast<float>(height));
+        }
+        const float units = std::max(1.0f, std::floor(std::min(
+            availableWidth / ratioWidth, availableHeight / ratioHeight)));
+        const float cropWidth = units * ratioWidth;
+        const float cropHeight = units * ratioHeight;
+        const float left = std::clamp(std::round((rect.left + rect.right - cropWidth) / 2), 0.0f, width - cropWidth);
+        const float top = std::clamp(std::round((rect.top + rect.bottom - cropHeight) / 2), 0.0f, height - cropHeight);
+        rect = D2D1::RectF(left, top, left + cropWidth, top + cropHeight);
+    }
+    m_ctx.cropRatio = ratio;
+    m_ctx.cropRedoRect.reset();
+}
+
 void ViewerApp::HandleCommand(WORD cmd) {
     if (cmd >= IDM_CROP_RATIO_FIRST && cmd < IDM_CROP_RATIO_FIRST + ARRAYSIZE(CropRatios)) {
         UINT width, height;
@@ -144,20 +169,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
         if (width < static_cast<UINT>(ratio.cx) || height < static_cast<UINT>(ratio.cy)) return;
         if (m_ctx.isCropMode && ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy) return;
 
-        auto& rect = m_ctx.cropRect;
-        if (ratio.cx && HasCrop()) {
-            const float ratioWidth = static_cast<float>(ratio.cx);
-            const float ratioHeight = static_cast<float>(ratio.cy);
-            const float units = std::max(1.0f, std::floor(std::min(
-                (rect.right - rect.left) / ratioWidth, (rect.bottom - rect.top) / ratioHeight)));
-            const float cropWidth = units * ratioWidth;
-            const float cropHeight = units * ratioHeight;
-            const float left = std::clamp(std::round((rect.left + rect.right - cropWidth) / 2), 0.0f, width - cropWidth);
-            const float top = std::clamp(std::round((rect.top + rect.bottom - cropHeight) / 2), 0.0f, height - cropHeight);
-            rect = D2D1::RectF(left, top, left + cropWidth, top + cropHeight);
-        }
-        m_ctx.cropRatio = ratio;
-        m_ctx.cropRedoRect.reset();
+        SetCropRatio(ratio, width, height, false);
         m_ctx.isCropMode = true;
         SetCursor(LoadCursor(nullptr, IDC_CROSS));
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
@@ -466,9 +478,9 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     AppendMenuW(hViewMenu, MF_STRING, IDM_ZOOM_200, Tr(StrId::Zoom200));
     AppendMenuW(hViewMenu, MF_STRING, IDM_ZOOM_300, Tr(StrId::Zoom300));
     addAction(hViewMenu, IDM_FIT_TO_WINDOW, Act_Fit, Tr(StrId::FitToWindow));
-    addAction(hViewMenu, IDM_TOGGLE_ZOOM, Act_ToggleZoom, L"Toggle Fit / Actual Size");
+    addAction(hViewMenu, IDM_TOGGLE_ZOOM, Act_ToggleZoom, Tr(StrId::ToggleZoom));
     AppendMenuW(hViewMenu, MF_STRING | (m_ctx.readingMode ? MF_CHECKED : MF_UNCHECKED),
-        IDM_READING_MODE, L"Reading Mode");
+        IDM_READING_MODE, Tr(StrId::ReadingMode));
     if (m_ctx.readingMode) {
         HMENU hReadingStep = CreatePopupMenu();
         const auto addStep = [&](UINT command, int percent, const wchar_t* label) {
@@ -481,7 +493,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
         addStep(IDM_READING_STEP_80, 80, L"80%");
         addStep(IDM_READING_STEP_90, 90, L"90%");
         addStep(IDM_READING_STEP_100, 100, L"100%");
-        AppendMenuW(hViewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hReadingStep), L"Reading Scroll Step");
+        AppendMenuW(hViewMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hReadingStep), Tr(StrId::ReadingScrollStep));
     }
     AppendMenuW(hViewMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hViewMenu, MF_STRING | (m_ctx.showToolbar ? MF_CHECKED : MF_UNCHECKED),
@@ -760,16 +772,9 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         break;
     }
-    case WM_MBUTTONUP: {
-        // Toggle between fit window and actual size on middle click
-        if (std::abs(m_ctx.zoomFactor - 1.0f) < 0.001f) {
-            HandleCommand(IDM_FIT_TO_WINDOW);
-        }
-        else {
-            HandleCommand(IDM_ACTUAL_SIZE);
-        }
+    case WM_MBUTTONUP:
+        HandleCommand(IDM_TOGGLE_ZOOM);
         break;
-    }
     case WM_RBUTTONDOWN: {
         m_ctx.rightClickScrolled = false; // Reset flag on fresh right-click
         break;

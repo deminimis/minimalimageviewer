@@ -566,6 +566,7 @@ public:
     void ApplyEffectsToView();
     void ClearCrop();
     bool HasCrop() const;
+    void SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating);
     bool GetCropImageSize(UINT& width, UINT& height);
     D2D1::Matrix3x2F CropWindowTransform(UINT width, UINT height);
     int HitTestCropHandle(D2D1_POINT_2F pointer, const D2D1::Matrix3x2F& transform) const;

@@ -61,7 +61,7 @@ void ViewerApp::OpenFileAction() {
     OPENFILENAMEW ofn = { sizeof(OPENFILENAMEW) };
     ofn.hwndOwner = m_ctx.hWnd;
     ofn.lpstrFilter = L"All Image Files\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tiff;*.tif;*.ico;*.webp;*.heic;*.heif;*.avif;"
-        CAMERA_RAW_FILE_PATTERNS L";*.svg;*.qoi;*.hdr\0HDR Files (*.hdr)\0*.hdr\0SVG Files (*.svg)\0*.svg\0QOI Files (*.qoi)\0*.qoi\0PNG Files (*.png)\0*.png\0JPEG Files (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0WebP Files (*.webp)\0*.webp\0All Files (*.*)\0*.*\0";
+        CAMERA_RAW_FILE_PATTERNS L";*.svg;*.qoi;*.hdr;*.tga;*.psd;*.ppm;*.pgm;*.pnm\0HDR Files (*.hdr)\0*.hdr\0SVG Files (*.svg)\0*.svg\0QOI Files (*.qoi)\0*.qoi\0PNG Files (*.png)\0*.png\0JPEG Files (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0WebP Files (*.webp)\0*.webp\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = szFile;
     ofn.nMaxFile = MAX_PATH;
     if (!initialDir.empty()) {
@@ -345,7 +345,8 @@ void ViewerApp::RegisterFileAssociations() {
         {L".nrw", true}, {L".dng", true}, {L".arw", true}, {L".sr2", true},
         {L".srf", true}, {L".orf", true}, {L".rw2", true}, {L".raf", true},
         {L".pef", true}, {L".srw", true}, {L".rwl", true},
-        {L".svg", false}, {L".qoi", false}, {L".hdr", false}
+        {L".svg", false}, {L".qoi", false}, {L".hdr", false},
+        {L".tga", false}, {L".psd", false}, {L".ppm", false}, {L".pgm", false}, {L".pnm", false}
     };
 
     for (const auto& [ext, usesWic] : formats) {
