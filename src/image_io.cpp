@@ -91,6 +91,13 @@ static Packed32BitLayout GetPacked32BitLayout(UINT width, UINT height) {
     return { static_cast<UINT>(width * bytesPerPixel), static_cast<UINT>(pixels * bytesPerPixel) };
 }
 
+void ViewerApp::CancelDetail() {
+    if (auto result = std::move(m_ctx.detailDecode)) {
+        std::lock_guard lock(result->mutex);
+        result->notifyWindow = nullptr;
+    }
+}
+
 void ViewerApp::RequestDetail(WICRect region, const WICRect& visible) {
     const auto maxDimension = static_cast<INT>(m_ctx.renderTarget->GetMaximumBitmapSize());
     if (region.Width > maxDimension || region.Height > maxDimension ||
@@ -101,6 +108,18 @@ void ViewerApp::RequestDetail(WICRect region, const WICRect& visible) {
     const auto layout = GetPacked32BitLayout(region.Width, region.Height);
     if (!layout.bytes) return;
 
+    // One previous CopyPixels may still be running. At capacity, repaint when
+    // a slot opens so we request the latest viewport without queuing inputs.
+    auto state = m_ctx.ioState;
+    {
+        std::lock_guard lock(state->mutex);
+        if (state->detailJobs >= 2) {
+            state->window = m_ctx.hWnd;
+            state->retryDetail = true;
+            return;
+        }
+    }
+
     // Keep the compressed bytes alive even if another image replaces this one.
     // The callback owns its inputs and never accesses ViewerApp.
     struct Work {
@@ -108,6 +127,7 @@ void ViewerApp::RequestDetail(WICRect region, const WICRect& visible) {
         std::shared_ptr<BYTE[]> file;
         DWORD fileSize;
         Packed32BitLayout layout;
+        std::shared_ptr<ImageIoState> state;
     };
     try {
         auto result = std::make_shared<AppContext::DetailDecode>();
@@ -115,13 +135,17 @@ void ViewerApp::RequestDetail(WICRect region, const WICRect& visible) {
         result->sequence = m_ctx.loadSequenceId;
         result->region = region;
         auto work = std::make_unique<Work>(Work{ result, m_ctx.rawFileData.ptr,
-            static_cast<DWORD>(m_ctx.rawFileData.size()), layout });
+            static_cast<DWORD>(m_ctx.rawFileData.size()), layout, state });
         auto callback = [](PTP_CALLBACK_INSTANCE, void* context) {
             std::unique_ptr<Work> work(static_cast<Work*>(context));
             auto& result = *work->result;
+            auto cancelled = [&] {
+                std::lock_guard lock(result.mutex);
+                return !result.notifyWindow;
+            };
             std::unique_ptr<BYTE[]> pixels;
             try {
-                if (SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
+                if (!cancelled() && SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
                     wil::unique_couninitialize_call uninitialize;
                     ComPtr<IWICImagingFactory> factory;
                     ComPtr<IStream> stream;
@@ -129,11 +153,12 @@ void ViewerApp::RequestDetail(WICRect region, const WICRect& visible) {
                     ComPtr<IWICBitmapFrameDecode> frame;
                     if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
                         SUCCEEDED(CreateOwnedMemoryStream(factory.Get(), work->file, work->fileSize, &stream)) &&
+                        !cancelled() &&
                         SUCCEEDED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) &&
-                        SUCCEEDED(decoder->GetFrame(0, &frame))) {
+                        !cancelled() && SUCCEEDED(decoder->GetFrame(0, &frame)) && !cancelled()) {
                         if (auto converter = ConvertToFormat(factory.Get(), frame.Get())) {
-                            pixels.reset(new (std::nothrow) BYTE[work->layout.bytes]);
-                            if (pixels && FAILED(converter->CopyPixels(&result.region, work->layout.stride,
+                            if (!cancelled()) pixels.reset(new (std::nothrow) BYTE[work->layout.bytes]);
+                            if (pixels && !cancelled() && FAILED(converter->CopyPixels(&result.region, work->layout.stride,
                                 work->layout.bytes, pixels.get()))) {
                                 pixels.reset();
                             }
@@ -141,14 +166,29 @@ void ViewerApp::RequestDetail(WICRect region, const WICRect& visible) {
                     }
                 }
             } catch (...) { pixels.reset(); }
-            std::lock_guard lock(result.mutex);
-            result.pixels = std::move(pixels);
-            result.ready = true;
-            if (result.notifyWindow) PostMessageW(result.notifyWindow, WM_APP_HIGH_RES_READY, 0, 0);
+            {
+                std::lock_guard lock(result.mutex);
+                if (result.notifyWindow) {
+                    result.pixels = std::move(pixels);
+                    result.ready = true;
+                    PostMessageW(result.notifyWindow, WM_APP_HIGH_RES_READY, 0, 0);
+                }
+            }
+            pixels.reset();
+            work->file.reset();
+            std::lock_guard lock(work->state->mutex);
+            --work->state->detailJobs;
+            if (work->state->retryDetail && work->state->window)
+                PostMessageW(work->state->window, WM_APP_HIGH_RES_READY, 0, 0);
+            work->state->retryDetail = false;
         };
         // Transfer ownership before submitting. The callback can run before the API returns.
         Work* pending = work.release();
+        // Only the UI thread submits jobs. Workers only decrement this count.
+        std::lock_guard lock(state->mutex);
+        ++state->detailJobs;
         if (!TrySubmitThreadpoolCallback(callback, pending, nullptr)) {
+            --state->detailJobs;
             delete pending;
             m_ctx.detailFailed = true;
             return;
@@ -493,6 +533,7 @@ void ViewerApp::FailImageLoadWorker() noexcept {
 }
 
 void ViewerApp::InvalidateImageLoad() {
+    CancelDetail();
     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
     ++m_ctx.loadSequenceId;
     m_ctx.failedImageLoadSequence = -1;
@@ -1382,11 +1423,7 @@ void ViewerApp::ResetFileImage() {
     StopAnimationTimer();
     m_ctx.d2dBitmap = nullptr;
     m_ctx.detailBitmap = nullptr;
-    if (m_ctx.detailDecode) {
-        std::lock_guard lock(m_ctx.detailDecode->mutex);
-        m_ctx.detailDecode->notifyWindow = nullptr;
-    }
-    m_ctx.detailDecode.reset();
+    CancelDetail();
     m_ctx.detailRect = {};
     m_ctx.detailFailed = false;
     KillTimer(m_ctx.hWnd, ANIMATION_COMPOSE_TIMER_ID);

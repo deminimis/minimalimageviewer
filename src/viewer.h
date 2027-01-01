@@ -194,6 +194,8 @@ struct ImageIoResult {
 struct ImageIoState {
     std::mutex mutex;
     HWND window = nullptr;
+    unsigned detailJobs = 0;
+    bool retryDetail = false;
     uint64_t latestSaveId = 0;
     int savedSequence = -1;
     std::wstring savedPath;
@@ -553,6 +555,7 @@ public:
     void FailImageLoadWorker() noexcept;
     void ResetFileImage();
     void RequestDetail(WICRect region, const WICRect& visible);
+    void CancelDetail();
     void FinishDetailDecode();
     void UpdateDetail(const D2D1::Matrix3x2F& transform, D2D1_SIZE_F viewport);
     void OnDirReady(int scanId);

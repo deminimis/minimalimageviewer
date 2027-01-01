@@ -110,6 +110,41 @@ int wmain() {
     ctx.hWnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
         HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
     Check(ctx.hWnd != nullptr, "message window");
+    {
+        ComPtr<ID3D11Device> device;
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<ID2D1Device> d2d;
+        Check(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr)) &&
+            SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(D2D1CreateDevice(dxgi.Get(), nullptr, &d2d)) &&
+            SUCCEEDED(d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &ctx.renderTarget)), "detail device");
+        const WICRect region{0, 0, 1, 1};
+        holdSubmission = true;
+        ctx.rawFileData.allocate(4);
+        std::weak_ptr<BYTE[]> bytes = ctx.rawFileData.ptr;
+        app.RequestDetail(region, region);
+        auto first = heldContext;
+        auto abandoned = ctx.detailDecode;
+        app.InvalidateImageLoad();
+        ctx.rawFileData.clear();
+        app.RequestDetail(region, region);
+        auto second = heldContext;
+        app.ResetFileImage();
+        app.RequestDetail(region, region);
+        Check(!ctx.detailDecode && !ctx.detailFailed && ctx.ioState->detailJobs == 2 &&
+            ctx.ioState->retryDetail && heldContext == second, "busy detail queue defers without submitting");
+        heldCallback(nullptr, first);
+        Check(bytes.expired() && !abandoned->ready && ctx.ioState->detailJobs == 1, "cancel releases input");
+        Completion(ctx.hWnd, WM_APP_HIGH_RES_READY);
+        heldCallback(nullptr, second);
+        holdSubmission = false;
+        rejectSubmission = true;
+        app.RequestDetail(region, region);
+        Check(ctx.detailFailed && ctx.ioState->detailJobs == 0, "failed detail submission returns slot");
+        rejectSubmission = false;
+        ctx.detailFailed = false;
+        ctx.renderTarget.Reset();
+    }
     HRESULT failure = S_OK;
     auto fail = [&](HRESULT hr) noexcept { failure = hr; };
 
