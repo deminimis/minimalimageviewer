@@ -47,10 +47,35 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 
 ---
 
-## What's new in 2.1.1
+## What's new since 2.0.0
 
-- **Image Details** (`Alt+Enter`) shows expanded photo metadata, including lens information, GPS coordinates, and copyright when available. Copy selected text or use **Copy All**. Press `I` to toggle the compact on-image display.
-- **Crop handles** show a hand cursor when you hover over a corner you can drag to resize the selection.
+These highlights cover [2.0.1 through 2.2.0](https://github.com/deminimis/minimalimageviewer/compare/v2.0.0...v2.2.0). Press `F1` to see your active shortcuts. The keys below assume the default bindings.
+
+### Viewing and browsing
+
+- **Compare photos at the same zoom.** Hold `Ctrl+Shift` and drag a rectangle to zoom into a detail. Enable **Preserve zoom between images** and **Preserve pan position between images** to keep the same relative point centered as you browse.
+- **Read tall pages.** [Reading Mode](#reading-mode) fits the page to the window width. The arrow keys step through the page before moving to the next image. For small images, **Fit to Window (up to 100%)** avoids enlarging them.
+- **Browse folders.** Sort by creation date or extension, jump ten images with `Page Up` or `Page Down`, and choose whether to wrap at the ends. Folder scanning and sorting run in the background.
+- **Customize the view.** Show the toolbar or image counter, choose a transparency background, and keep your zoom when resizing or switching to fullscreen.
+- **Inspect photo details.** Press `Alt+Enter` for file information and available EXIF data, including lens, GPS, and copyright fields. Copy selected text or the full list. Press `I` for the compact overlay.
+
+### Editing and file management
+
+- **Export crops as copies.** Press `C` and right-click to choose the original aspect ratio, a preset, or a fixed pixel size. A hand cursor marks draggable corners, and a magnifier helps you place them. The selection stays open after export.
+- **Resize by percentage** with presets and recent values. You can keep browsing while Save As, Resize, or Set Wallpaper runs in the background.
+- **Manage files from the viewer.** Rename with `F2`, copy the full path with `Ctrl+Shift+C`, or choose **Open With…**. Press `E` after [configuring an external editor](#external-editor).
+
+### Slideshows and controls
+
+- **Play a folder or playlist.** Press `P` to start or stop a slideshow. [Slideshow options](#slideshows-and-playlists) let you adjust the interval, shuffle images, or load a UTF-8 playlist.
+- **Set up your controls.** Assign [alternate shortcuts](#custom-shortcuts), customize [mouse buttons](#mouse-bindings), or use the wheel to change images and `Ctrl`+wheel to zoom.
+- **Launch from a script.** [Command-line options](#command-line-launch-options) control fullscreen, window placement, separate instances, and slideshow playback.
+
+### Formats and reliability
+
+- Added built-in support for TGA, composited RGB PSD, and PPM/PGM/PNM, plus more camera RAW extensions through Windows codecs.
+- Deep Zoom cancels obsolete work when you move on to another image. Animation playback uses optimized frame blending.
+- Fixed cases where saving could replace a large original with its preview, pasting could inherit the previous image's rotation, or deleting the last GIF or SVG could leave it on screen.
 
 ---
 
@@ -87,7 +112,7 @@ For the ultra-minimal legacy build, try the [stripped 21 KB executable](https://
 
 ## ✨ Features
 
-See the [v2.1.1 changelog](CHANGELOG.md#211) for the release overview and
+See the [changelog](CHANGELOG.md) for earlier release notes and
 [validation notes](tests/README.md) for developer checks and measurements.
 
 ### 🖼️ Image Support 
@@ -281,9 +306,8 @@ scroll step apply to the current session.
 ### 📁 File Operations
 
 - Open (`Ctrl+O`) or drag & drop
-- Save (`Ctrl+S`) with atomic overwrite
-- Save As (`Ctrl+Shift+S`)
-- Save As exports PNG, JPEG, or BMP. Choose PNG to retain transparency.
+- **Save** (`Ctrl+S`) can replace the original after a rotation or flip. For formats that require a PNG copy, MIV prompts for a destination. A crop or pasted bitmap opens Save As.
+- **Save As** (`Ctrl+Shift+S`) exports PNG, JPEG, or BMP. Choose PNG to retain transparency. For animations, use Save As to export the current frame to a separate file.
 - Resize + save new file
 - Save As, Resize, and Set Wallpaper run in the background using the image and edits selected when the operation started. You can browse during encoding; completion will not navigate back if you have moved to another image. One of these exports can run at a time.
 - Rename with `F2` (keeps the extension and refuses to overwrite existing files)
@@ -414,10 +438,9 @@ The first four lines show the defaults. Ctrl+double-click follows `DoubleClick` 
 
 ### 🔍 Deep Zoom System
 
-- Large images downscaled (~4K working size)
-- High resolution streamed dynamically using:
-  - `ID2D1ImageSource`
-- Prevents VRAM spikes and improves responsiveness
+- MIV displays a downscaled preview while you browse large images.
+- For supported Windows codecs, MIV decodes higher-resolution detail on demand as you zoom.
+- MIV limits concurrent detail decodes and cancels obsolete requests to reduce background work.
 
 ---
 
