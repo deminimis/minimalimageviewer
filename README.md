@@ -144,6 +144,7 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
 - Smooth zoom (mouse wheel, `Ctrl++` / `Ctrl+-`, or the numpad operators with `Ctrl`)
 - Cursor-centered zooming
 - Click + drag to pan
+- Outside crop mode, hold `Ctrl+Shift` and drag with the left mouse button to draw a rectangle. Release to center and zoom to the selected area.
 - Right-click and choose **View → Borderless** to hide or restore the window frame. Hold Ctrl and drag to move a borderless window.
 - Fit to Window (`Ctrl+0` on either keyboard section, or double-click)
 - Actual Size (`Ctrl+NumpadMultiply`, `Ctrl+8`, or `Ctrl+Shift+8`)

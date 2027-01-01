@@ -326,6 +326,8 @@ struct AppContext {
     int startupSizeSequence = 0;
     bool alwaysOnTop = false;
     bool isDraggingImage = false;
+    bool isSelectingZoom = false;
+    RECT zoomRect{};
     bool rightClickScrolled = false; 
     std::wstring settingsPath;
     std::wstring currentDirectory;

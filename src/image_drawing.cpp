@@ -590,6 +590,14 @@ void ViewerApp::Render() {
         if (m_ctx.isOsdVisible && hasImage && !m_ctx.isLoading) {
             DrawOsdOverlay(m_ctx.renderTarget.Get(), countInset);
         }
+        if (m_ctx.isSelectingZoom && m_ctx.cropRectBrush && m_ctx.fadeBrush) {
+            const auto& r = m_ctx.zoomRect;
+            const auto box = D2D1::RectF(float(r.left), float(r.top), float(r.right), float(r.bottom));
+            const float stroke = GetDpiForWindow(m_ctx.hWnd) / 96.0f;
+            m_ctx.renderTarget->SetTransform(D2D1::Matrix3x2F::Identity());
+            m_ctx.renderTarget->DrawRectangle(box, m_ctx.fadeBrush.Get(), 3 * stroke);
+            m_ctx.renderTarget->DrawRectangle(box, m_ctx.cropRectBrush.Get(), stroke);
+        }
     }
 
     const HRESULT drawHr = m_ctx.renderTarget->EndDraw();

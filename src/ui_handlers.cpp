@@ -162,6 +162,10 @@ void ViewerApp::SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating)
 }
 
 void ViewerApp::HandleCommand(WORD cmd) {
+    if (m_ctx.isSelectingZoom) {
+        ReleaseCapture();
+        if (cmd == IDM_EXIT) return;
+    }
     if (cmd >= IDM_CROP_RATIO_FIRST && cmd < IDM_CROP_RATIO_FIRST + ARRAYSIZE(CropRatios)) {
         UINT width, height;
         if (m_ctx.isLoading || m_ctx.isSelectingCropRect || !GetCropImageSize(width, height)) return;
@@ -556,6 +560,15 @@ LRESULT CALLBACK ViewerApp::StaticWndProc(HWND hWnd, UINT message, WPARAM wParam
 
 LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     static POINT dragStart = {};
+    auto updateZoomRect = [&](POINT pt) {
+        RECT client;
+        GetClientRect(hWnd, &client);
+        pt.x = std::clamp(pt.x, 0L, client.right);
+        pt.y = std::clamp(pt.y, 0L, client.bottom);
+        m_ctx.zoomRect = { std::min(dragStart.x, pt.x), std::min(dragStart.y, pt.y),
+            std::max(dragStart.x, pt.x), std::max(dragStart.y, pt.y) };
+        return client;
+    };
     switch (message) {
     case WM_NCCALCSIZE:
         if (m_ctx.borderless && (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
@@ -756,7 +769,14 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         break;
     }
+    case WM_KEYDOWN:
+        if (m_ctx.isSelectingZoom && wParam == VK_ESCAPE) {
+            ReleaseCapture();
+            return 0;
+        }
+        return DefWindowProc(hWnd, message, wParam, lParam);
     case WM_MOUSEWHEEL: {
+        if (m_ctx.isSelectingZoom) return 0;
         const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
         if (delta == 0) break;
 
@@ -802,12 +822,23 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN: {
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        if (!m_ctx.isCropMode && (wParam & MK_CONTROL) && (wParam & MK_SHIFT)) {
+            UINT w, h;
+            if (!m_ctx.isLoading && GetCurrentImageSize(&w, &h)) {
+                dragStart = pt;
+                updateZoomRect(pt);
+                m_ctx.isSelectingZoom = true;
+                SetCapture(hWnd);
+                SetCursor(LoadCursor(nullptr, IDC_CROSS));
+            }
+            break;
+        }
         if (message == WM_LBUTTONDOWN && (wParam & MK_CONTROL) && m_ctx.borderless &&
             (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
             SendMessageW(hWnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
             return 0;
         }
-        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
         if (m_ctx.isCropMode) {
             if (wParam & MK_SHIFT) {
                 m_ctx.isDraggingImage = true;
@@ -845,7 +876,25 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     }
     case WM_LBUTTONUP:
-        if (m_ctx.isSelectingCropRect) {
+        if (m_ctx.isSelectingZoom) {
+            const auto client = updateZoomRect({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+            const auto rect = m_ctx.zoomRect;
+            ReleaseCapture();
+            const float width = float(rect.right - rect.left);
+            const float height = float(rect.bottom - rect.top);
+            if (width < GetSystemMetrics(SM_CXDRAG) || height < GetSystemMetrics(SM_CYDRAG)) break;
+
+            // Center the selection using the actual scale, even at the zoom limit.
+            const float fit = std::min(client.right / width, client.bottom / height);
+            const float zoom = std::min(100.0f, m_ctx.zoomFactor * fit);
+            const float scale = zoom / m_ctx.zoomFactor;
+            const float x = m_ctx.offsetX + (client.right - rect.left - rect.right) * 0.5f;
+            const float y = m_ctx.offsetY + (client.bottom - rect.top - rect.bottom) * 0.5f;
+            SetZoomLevel(zoom);
+            m_ctx.offsetX = x * scale;
+            m_ctx.offsetY = y * scale;
+        }
+        else if (m_ctx.isSelectingCropRect) {
             UpdateCropDrag({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
             m_ctx.isSelectingCropRect = false;
             ReleaseCapture();
@@ -858,7 +907,11 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     case WM_MOUSEMOVE: {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-        if (m_ctx.isSelectingCropRect) {
+        if (m_ctx.isSelectingZoom) {
+            updateZoomRect(pt);
+            InvalidateRect(hWnd, nullptr, FALSE);
+        }
+        else if (m_ctx.isSelectingCropRect) {
             UpdateCropDrag(pt);
             InvalidateRect(hWnd, nullptr, FALSE);
         }
@@ -871,7 +924,8 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     }
     case WM_CAPTURECHANGED:
-        if (m_ctx.isSelectingCropRect || m_ctx.isDraggingImage) {
+        if (m_ctx.isSelectingZoom || m_ctx.isSelectingCropRect || m_ctx.isDraggingImage) {
+            m_ctx.isSelectingZoom = false;
             m_ctx.isSelectingCropRect = false;
             m_ctx.isDraggingImage = false;
             InvalidateRect(hWnd, nullptr, FALSE);
