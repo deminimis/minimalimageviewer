@@ -21,6 +21,7 @@ $suites = [ordered]@{
     background_failures = @('image_io', 'image_edit')
     file_actions = @('ui_actions', 'image_io')
     folder_browsing = @()
+    navigation_memory = @()
     image_io_jobs = @()
 }
 

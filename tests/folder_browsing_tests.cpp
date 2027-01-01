@@ -56,9 +56,12 @@ int wmain() {
     ctx.rotationAngle = 90;
     ctx.isFlippedHorizontal = true;
     const int loadSequence = ctx.loadSequenceId;
+    std::unique_lock holdWorker(ctx.wicMutex);
     for (int i = 0; i < 60; ++i) {
         app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SORT_BY_NAME_ASC + i % 6, 0);
     }
+    Check(ctx.activeBackgroundThreads == 1, "rapid sorts share one worker");
+    holdWorker.unlock();
     const int scanId = ctx.directoryScanId;
     const auto deadline = GetTickCount64() + 10000;
     while (ctx.activeBackgroundThreads && GetTickCount64() < deadline) Sleep(1);

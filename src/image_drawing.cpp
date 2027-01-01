@@ -1,4 +1,4 @@
-﻿#include "viewer.h"
+#include "viewer.h"
 #include <d2d1helper.h>
 #include <numbers>
 #include <cwchar>
@@ -130,10 +130,13 @@ void ViewerApp::CreateDeviceResources() {
         }
     }
 
-    if (m_ctx.renderTarget && m_ctx.isSvg && !m_ctx.svgDocument && !m_ctx.svgData.empty()) {
+    if (m_ctx.renderTarget && m_ctx.isSvg && !m_ctx.svgCreationAttempted && !m_ctx.svgData.empty()) {
+        // Retry only after an image change or device recreation.
+        m_ctx.svgCreationAttempted = true;
         ComPtr<ID2D1DeviceContext5> dc5;
         if (SUCCEEDED(m_ctx.renderTarget->QueryInterface(IID_PPV_ARGS(&dc5)))) {
-            ComPtr<IStream> stream = SHCreateMemStream(m_ctx.svgData.data(), static_cast<UINT>(m_ctx.svgData.size()));
+            ComPtr<IStream> stream;
+            stream.Attach(SHCreateMemStream(m_ctx.svgData.data(), static_cast<UINT>(m_ctx.svgData.size())));
             if (stream) {
                 const HRESULT hr = dc5->CreateSvgDocument(stream.Get(), D2D1::SizeF(1000.0f, 1000.0f), &m_ctx.svgDocument);
                 if (IsDeviceLost(hr)) {
@@ -190,6 +193,7 @@ void ViewerApp::DiscardDeviceResources() {
     m_ctx.cropRectBrush = nullptr;
     m_ctx.fadeBrush = nullptr;
     m_ctx.svgDocument = nullptr;
+    m_ctx.svgCreationAttempted = false;
     m_ctx.d2dBitmap = nullptr;
     m_ctx.animationD2DBitmap.Reset();
     m_ctx.detailBitmap = nullptr;
@@ -220,7 +224,7 @@ void ViewerApp::DrawOsdOverlay(ID2D1DeviceContext* renderTarget, float bottomIns
             return;
         }
 
-        std::wstring osdText = props.dimensions + L"  ·  " + props.imageFormat + L"\n";
+        std::wstring osdText = props.dimensions + L"  \u00b7  " + props.imageFormat + L"\n";
         auto appendField = [&](const wchar_t* label, const std::wstring& value) {
             if (value.empty() || value == L"N/A") return;
             if (osdText.back() != L'\n') osdText += L"  ";
@@ -537,7 +541,7 @@ void ViewerApp::Render() {
             prompt += L"\n\n";
             if (m_ctx.menuHotkeys[Act_Open]) {
                 prompt += GetHotkeyString(m_ctx.menuHotkeys[Act_Open]);
-                prompt += L"  ·  ";
+                prompt += L"  \u00b7  ";
             }
             prompt += Tr(StrId::EmptyPrompt);
 
@@ -834,16 +838,23 @@ int ViewerApp::HitTestCropHandle(D2D1_POINT_2F pointer, const D2D1::Matrix3x2F& 
     return hit;
 }
 
-bool ViewerApp::IsOverCropHandle(POINT pt) {
-    if (!HasCrop()) return false;
+static LPCWSTR CropHandleCursor(int corner, const D2D1_RECT_F& rect, const D2D1::Matrix3x2F& transform) {
+    if (corner < 0) return IDC_CROSS;
+    auto handle = transform.TransformPoint(CropCorner(rect, corner));
+    auto opposite = transform.TransformPoint(CropCorner(rect, corner ^ 3));
+    return (handle.x < opposite.x) == (handle.y < opposite.y) ? IDC_SIZENWSE : IDC_SIZENESW;
+}
+
+LPCWSTR ViewerApp::CropCursorAt(POINT pt) {
+    if (!HasCrop()) return IDC_CROSS;
 
     // Cursor feedback can wait for the next mouse move if image work holds the lock.
     std::unique_lock<std::recursive_mutex> lock(m_ctx.wicMutex, std::try_to_lock);
     UINT width, height;
-    if (!lock.owns_lock() || !GetCropImageSize(width, height)) return false;
+    if (!lock.owns_lock() || !GetCropImageSize(width, height)) return IDC_CROSS;
     auto transform = CropWindowTransform(width, height);
     auto pointer = D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y));
-    return HitTestCropHandle(pointer, transform) >= 0;
+    return CropHandleCursor(HitTestCropHandle(pointer, transform), m_ctx.cropRect, transform);
 }
 
 static D2D1_POINT_2F ClampCropPoint(D2D1_POINT_2F point, UINT width, UINT height) {
@@ -873,7 +884,7 @@ void ViewerApp::StartCropDrag(POINT pt) {
     }
     m_ctx.isSelectingCropRect = true;
     SetCapture(m_ctx.hWnd);
-    SetCursor(LoadCursor(nullptr, corner >= 0 ? IDC_HAND : IDC_CROSS));
+    SetCursor(LoadCursor(nullptr, CropHandleCursor(corner, m_ctx.cropRect, transform)));
     UpdateCropDrag(pt);
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }

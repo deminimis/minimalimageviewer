@@ -268,7 +268,7 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
         return 1;
     }
-    wil::unique_couninitialize_call cleanupCOM;
+    uiApartment.emplace();
 
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m_ctx.wicFactory)))) {
         MessageBoxW(nullptr, L"Failed to create WIC Imaging Factory.", L"Error", MB_OK | MB_ICONERROR);
@@ -380,21 +380,17 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     m_ctx.isShuttingDown = true;
     CleanupLoadingThread();
 
-    // Allow up to 1.5 seconds for background threads to cleanly exit
-    int timeoutMs = 1500;
-    while (m_ctx.activeBackgroundThreads > 0 && timeoutMs > 0) {
-        Sleep(10);
-        timeoutMs -= 10;
+    if (FAILED(m_ctx.FinishPendingExport())) {
+        MessageBoxW(nullptr, L"The image export or wallpaper update failed while closing Minimal Image Viewer.",
+            L"Export Error", MB_OK | MB_ICONERROR);
     }
+    m_ctx.DrainBackgroundTasks();
+    DiscardDeviceResources();
 
     m_ctx.wicConverter = nullptr;
     m_ctx.wicConverterOriginal = nullptr;
-    m_ctx.d2dBitmap = nullptr;
     m_ctx.animationFrameMetadata.clear();
     m_ctx.animationFrameDelays.clear();
-    m_ctx.textBrush = nullptr;
-    m_ctx.textFormat = nullptr;
-    m_ctx.renderTarget = nullptr;
     m_ctx.writeFactory = nullptr;
     m_ctx.d2dFactory = nullptr;
     m_ctx.wicFactory = nullptr;

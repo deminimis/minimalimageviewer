@@ -133,7 +133,7 @@ void ViewerApp::NavigateImage(int direction, bool allowWrap) {
         targetIndex = (targetIndex + size) % size;
     }
 
-    LoadImageFromFile(m_ctx.imageFiles[targetIndex], direction < 0, targetIndex);
+    LoadImageAtIndex(targetIndex, direction < 0, targetIndex);
 }
 
 void ViewerApp::SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating) {
@@ -180,7 +180,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_OPEN:          OpenFileAction(); break;
     case IDM_REFRESH:
         if (!m_ctx.imageFiles.empty() && m_ctx.currentImageIndex != -1) {
-            std::wstring currentFile = m_ctx.imageFiles[m_ctx.currentImageIndex];
+            std::wstring currentFile = m_ctx.ImagePath(m_ctx.currentImageIndex);
             m_ctx.imageFiles.clear(); // force rescan 
             LoadImageFromFile(currentFile);
         }
@@ -573,7 +573,6 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         return DefWindowProc(hWnd, message, wParam, lParam);
     case WM_APP_IO_READY:
         OnIoReady();
-        if (m_ctx.hDetailsDialog) PostMessageW(m_ctx.hDetailsDialog, WM_APP_IO_READY, 0, 0);
         break;
     case WM_APP_IMAGE_READY:
         OnImageReady(static_cast<AppContext::ImageLoadStatus>(wParam), static_cast<int>(lParam));
@@ -599,7 +598,10 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
 
     case WM_TIMER:
-        if (wParam == ANIMATION_TIMER_ID) {
+        if (wParam == IO_RECOVERY_TIMER_ID) {
+            OnIoReady(true);
+        }
+        else if (wParam == ANIMATION_TIMER_ID) {
             using namespace std::chrono;
             if (m_ctx.animationDeadline == steady_clock::time_point{}) break;
             if (m_ctx.isLoading) {
@@ -644,7 +646,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         else if (wParam == NAV_DEBOUNCE_TIMER_ID) {
             KillTimer(m_ctx.hWnd, NAV_DEBOUNCE_TIMER_ID);
             if (m_ctx.pendingNavIndex != -1 && m_ctx.pendingNavIndex < m_ctx.imageFiles.size()) {
-                LoadImageFromFile(m_ctx.imageFiles[m_ctx.pendingNavIndex].c_str(), m_ctx.startAtEnd);
+                LoadImageAtIndex(m_ctx.pendingNavIndex, m_ctx.startAtEnd);
                 m_ctx.pendingNavIndex = -1;
             }
         }
@@ -883,9 +885,10 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             }
             if (m_ctx.isCropMode) {
                 POINT pt;
-                bool overHandle = !m_ctx.isSelectingCropRect && GetCursorPos(&pt) &&
-                    ScreenToClient(hWnd, &pt) && IsOverCropHandle(pt);
-                SetCursor(LoadCursor(nullptr, overHandle ? IDC_HAND : IDC_CROSS));
+                if (!m_ctx.isSelectingCropRect) {
+                    auto cursor = GetCursorPos(&pt) && ScreenToClient(hWnd, &pt) ? CropCursorAt(pt) : IDC_CROSS;
+                    SetCursor(LoadCursor(nullptr, cursor));
+                }
                 return TRUE;
             }
 
@@ -956,6 +959,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         break;
     case WM_DESTROY:
+        m_ctx.isShuttingDown = true;
         {
             std::lock_guard lock(m_ctx.ioState->mutex);
             m_ctx.ioState->window = nullptr;
@@ -965,6 +969,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             m_ctx.detailDecode->notifyWindow = nullptr;
         }
         KillTimer(m_ctx.hWnd, AUTO_REFRESH_TIMER_ID);
+        KillTimer(m_ctx.hWnd, IO_RECOVERY_TIMER_ID);
         if (m_ctx.hDetailsDialog) EndDialog(m_ctx.hDetailsDialog, IDCANCEL);
         if (!m_ctx.isFullScreen) {
             m_ctx.windowPlacement.length = sizeof(WINDOWPLACEMENT);
@@ -974,7 +979,6 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             WriteSettings(m_ctx.settingsPath, m_ctx.windowPlacement, m_ctx.startFullScreen, m_ctx.alwaysOnTop);
         }
         CleanupLoadingThread();
-        DiscardDeviceResources();
         PostQuitMessage(0);
         break;
     default:

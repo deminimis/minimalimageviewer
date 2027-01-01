@@ -1,6 +1,7 @@
-﻿#include "viewer.h"
+#include "viewer.h"
 #include <commctrl.h>
 #include "operation_limits.h"
+#include "preview_scale.h"
 #include "exif_utils.h"
 #include <cwchar>
 #include <objidl.h>
@@ -11,16 +12,101 @@
 
 
 
-HRESULT ViewerApp::EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat) {
-    return EncodeImage(m_ctx.wicFactory.Get(), source, filePath, containerFormat);
-}
+#include <wrl/implements.h>
 
+namespace {
+class SaveStream final : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IStream> {
+    wil::unique_hfile file;
+public:
+    HRESULT Create(const std::wstring& destination) {
+        GUID id;
+        RETURN_IF_FAILED(CoCreateGuid(&id));
+        wchar_t name[39];
+        if (!StringFromGUID2(id, name, ARRAYSIZE(name))) return E_FAIL;
+        auto path = std::filesystem::path(destination).replace_filename(name);
+        file.reset(CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0,
+            nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        RETURN_LAST_ERROR_IF(!file);
+        return S_OK;
+    }
+
+    ~SaveStream() {
+        if (file) {
+            FILE_DISPOSITION_INFO discard{ TRUE };
+            SetFileInformationByHandle(file.get(), FileDispositionInfo, &discard, sizeof(discard));
+        }
+    }
+
+    HRESULT Publish(const std::wstring& destination, bool replace, BY_HANDLE_FILE_INFORMATION* published = nullptr) {
+        const auto path = std::filesystem::absolute(destination);
+        const auto bytes = path.native().size() * sizeof(wchar_t);
+        const auto size = sizeof(FILE_RENAME_INFO) + bytes;
+        auto buffer = std::make_unique<BYTE[]>(size);
+        auto info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.get());
+        info->ReplaceIfExists = replace;
+        info->FileNameLength = static_cast<DWORD>(bytes);
+        memcpy(info->FileName, path.c_str(), bytes);
+        RETURN_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(file.get(), FileRenameInfo, info, static_cast<DWORD>(size)));
+        if (published) {
+            // Record our own file while it is still exclusive. Finalize the write time
+            // explicitly so closing the last writer doesn't invalidate the snapshot.
+            FILETIME now;
+            GetSystemTimeAsFileTime(&now);
+            if (SetFileTime(file.get(), nullptr, nullptr, &now))
+                GetFileInformationByHandle(file.get(), published);
+        }
+        file.reset();
+        return S_OK;
+    }
+
+    STDMETHOD(Read)(void* data, ULONG size, ULONG* count) override {
+        DWORD n = 0;
+        RETURN_IF_WIN32_BOOL_FALSE(ReadFile(file.get(), data, size, &n, nullptr));
+        if (count) *count = n;
+        return n == size ? S_OK : S_FALSE;
+    }
+    STDMETHOD(Write)(const void* data, ULONG size, ULONG* count) override {
+        DWORD n = 0;
+        RETURN_IF_WIN32_BOOL_FALSE(WriteFile(file.get(), data, size, &n, nullptr));
+        if (count) *count = n;
+        return n == size ? S_OK : STG_E_MEDIUMFULL;
+    }
+    STDMETHOD(Seek)(LARGE_INTEGER offset, DWORD origin, ULARGE_INTEGER* position) override {
+        LARGE_INTEGER result;
+        RETURN_IF_WIN32_BOOL_FALSE(SetFilePointerEx(file.get(), offset, &result, origin));
+        if (position) position->QuadPart = result.QuadPart;
+        return S_OK;
+    }
+    STDMETHOD(SetSize)(ULARGE_INTEGER size) override {
+        FILE_END_OF_FILE_INFO end{};
+        end.EndOfFile.QuadPart = size.QuadPart;
+        RETURN_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(file.get(), FileEndOfFileInfo, &end, sizeof(end)));
+        return S_OK;
+    }
+    STDMETHOD(Stat)(STATSTG* stat, DWORD) override {
+        if (!stat) return E_POINTER;
+        LARGE_INTEGER size;
+        RETURN_IF_WIN32_BOOL_FALSE(GetFileSizeEx(file.get(), &size));
+        *stat = {};
+        stat->type = STGTY_STREAM;
+        stat->grfMode = STGM_READWRITE | STGM_SHARE_EXCLUSIVE;
+        stat->cbSize.QuadPart = size.QuadPart;
+        return S_OK;
+    }
+    STDMETHOD(Commit)(DWORD) override { return S_OK; }
+    STDMETHOD(Revert)() override { return E_NOTIMPL; }
+    STDMETHOD(Clone)(IStream**) override { return E_NOTIMPL; }
+    STDMETHOD(CopyTo)(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    STDMETHOD(LockRegion)(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+    STDMETHOD(UnlockRegion)(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+};
+}
 HRESULT ViewerApp::EncodeImage(IWICImagingFactory* factory, ComPtr<IWICBitmapSource> source,
-    const std::wstring& filePath, const GUID& containerFormat) {
+    IStream* stream, const GUID& containerFormat) {
     UINT width = 0, height = 0;
     RETURN_IF_FAILED(source->GetSize(&width, &height));
     if (!ImageLimits::FitsDecoded(width, height, GetBitsPerPixel(source.Get(), factory), ImageLimits::ExportPixels)) return E_OUTOFMEMORY;
-    ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> props;
@@ -36,10 +122,8 @@ HRESULT ViewerApp::EncodeImage(IWICImagingFactory* factory, ComPtr<IWICBitmapSou
         }
     }
 
-    RETURN_IF_FAILED(factory->CreateStream(&stream));
-    RETURN_IF_FAILED(stream->InitializeFromFilename(filePath.c_str(), GENERIC_WRITE));
     RETURN_IF_FAILED(factory->CreateEncoder(containerFormat, nullptr, &encoder));
-    RETURN_IF_FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    RETURN_IF_FAILED(encoder->Initialize(stream, WICBitmapEncoderNoCache));
     RETURN_IF_FAILED(encoder->CreateNewFrame(&frame, &props));
     RETURN_IF_FAILED(frame->Initialize(props.Get()));
     RETURN_IF_FAILED(frame->WriteSource(source.Get(), nullptr));
@@ -63,15 +147,8 @@ void ViewerApp::ApplyEffectsToView() {
         UINT w = 0, h = 0;
         if (SUCCEEDED(source->GetSize(&w, &h)) && (w > maxDim || h > maxDim)) {
             float ratio = std::min(static_cast<float>(maxDim) / w, static_cast<float>(maxDim) / h);
-            UINT newW = static_cast<UINT>(w * ratio);
-            UINT newH = static_cast<UINT>(h * ratio);
-
-            ComPtr<IWICBitmapScaler> scaler;
-            if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapScaler(&scaler))) {
-                if (SUCCEEDED(scaler->Initialize(source.Get(), newW, newH, WICBitmapInterpolationModeFant))) {
-                    source = scaler;
-                }
-            }
+            if (!ScalePreview(m_ctx.wicFactory.Get(), source, PreviewDimension(w, ratio),
+                PreviewDimension(h, ratio))) return;
         }
     }
 
@@ -82,28 +159,51 @@ void ViewerApp::ApplyEffectsToView() {
     }
 }
 
-ComPtr<IWICBitmapSource> ViewerApp::ApplyTransform(ComPtr<IWICBitmapSource> source) {
-    if (m_ctx.rotationAngle != 0 || m_ctx.isFlippedHorizontal) {
-        ComPtr<IWICBitmapFlipRotator> rotator;
-        if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapFlipRotator(&rotator))) {
-            WICBitmapTransformOptions options = WICBitmapTransformRotate0;
-            switch (m_ctx.rotationAngle) {
-            case 90:  options = WICBitmapTransformRotate90; break;
-            case 180: options = WICBitmapTransformRotate180; break;
-            case 270: options = WICBitmapTransformRotate270; break;
-            }
-            if (m_ctx.isFlippedHorizontal) {
-                // WIC flips the source axes. At a quarter turn, its vertical axis is the viewer's horizontal axis.
-                auto flip = m_ctx.rotationAngle % 180 == 0 ? WICBitmapTransformFlipHorizontal : WICBitmapTransformFlipVertical;
-                options = static_cast<WICBitmapTransformOptions>(options | flip);
-            }
-            if (SUCCEEDED(rotator->Initialize(source.Get(), options))) {
-                source = rotator;
-            }
-        }
-    }
-    return source;
+static HRESULT ApplySaveTransform(IWICImagingFactory* factory, ComPtr<IWICBitmapSource>& source,
+    int rotation, bool flip) {
+    ComPtr<IWICBitmapFlipRotator> rotator;
+    RETURN_IF_FAILED(factory->CreateBitmapFlipRotator(&rotator));
+    auto options = static_cast<WICBitmapTransformOptions>(rotation == 90 ? WICBitmapTransformRotate90 :
+        rotation == 180 ? WICBitmapTransformRotate180 : rotation == 270 ? WICBitmapTransformRotate270 : WICBitmapTransformRotate0);
+    // At a quarter turn, WIC's vertical source axis is horizontal in the viewer.
+    if (flip) options = static_cast<WICBitmapTransformOptions>(options |
+        (rotation % 180 == 0 ? WICBitmapTransformFlipHorizontal : WICBitmapTransformFlipVertical));
+    RETURN_IF_FAILED(rotator->Initialize(source.Get(), options));
+    source = rotator;
+    return S_OK;
 }
+
+// Cached images may have no compressed bytes left. Transfer their pixels through
+// a page-file-backed section so each apartment owns its own WIC interfaces.
+struct ExportPixels {
+    wil::unique_handle section;
+    UINT width = 0, height = 0, stride = 0;
+    GUID format{};
+    double dpiX = 0, dpiY = 0;
+
+    HRESULT Capture(IWICImagingFactory* factory, IWICBitmapSource* source) {
+        RETURN_IF_FAILED(source->GetSize(&width, &height));
+        RETURN_IF_FAILED(source->GetPixelFormat(&format));
+        const UINT bits = GetBitsPerPixel(source, factory);
+        if (!ImageLimits::FitsDecoded(width, height, bits, ImageLimits::ExportPixels)) return E_OUTOFMEMORY;
+        stride = static_cast<UINT>((uint64_t(width) * bits + 7) / 8);
+        const UINT size = stride * height;
+        section.reset(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, size, nullptr));
+        if (!section) return HRESULT_FROM_WIN32(GetLastError());
+        wil::unique_mapview_ptr<BYTE> pixels(static_cast<BYTE*>(MapViewOfFile(section.get(), FILE_MAP_WRITE, 0, 0, size)));
+        if (!pixels) return HRESULT_FROM_WIN32(GetLastError());
+        source->GetResolution(&dpiX, &dpiY);
+        return source->CopyPixels(nullptr, stride, size, pixels.get());
+    }
+
+    HRESULT Open(ComPtr<IWICBitmapSource>& source) const {
+        ComPtr<IWICBitmap> bitmap;
+        RETURN_IF_FAILED(WICCreateBitmapFromSection(width, height, format, section.get(), stride, 0, &bitmap));
+        if (dpiX > 0 && dpiY > 0) RETURN_IF_FAILED(bitmap->SetResolution(dpiX, dpiY));
+        source = std::move(bitmap);
+        return S_OK;
+    }
+};
 
 static HRESULT DecodeSaveFrame(IWICImagingFactory* factory, const std::shared_ptr<BYTE[]>& bytes,
     DWORD byteCount, ComPtr<IWICBitmapSource>& source) {
@@ -116,15 +216,6 @@ static HRESULT DecodeSaveFrame(IWICImagingFactory* factory, const std::shared_pt
     RETURN_IF_FAILED(decoder->GetFrame(0, &frame));
     source = frame;
     return S_OK;
-}
-
-ComPtr<IWICBitmapSource> ViewerApp::GetSaveSource() {
-    std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-    auto source = m_ctx.wicConverterOriginal;
-    if (!source || m_ctx.isAnimated) return nullptr;
-    if (m_ctx.isDownscaled && FAILED(DecodeSaveFrame(m_ctx.wicFactory.Get(), m_ctx.rawFileData.ptr,
-        static_cast<DWORD>(m_ctx.rawFileData.size()), source))) return nullptr;
-    return ApplyTransform(source);
 }
 
 static constexpr wchar_t DefaultCropNamePattern[] = L"{filename}_{area}.{ext}";
@@ -237,7 +328,87 @@ void ViewerApp::SaveImageAs() {
 
 #include <map>
 
-void ViewerApp::SaveImage() try {
+namespace {
+struct SaveRequest {
+    std::shared_ptr<BYTE[]> fileMemory;
+    ExportPixels pixels;
+    DWORD byteCount;
+    int rotation;
+    bool flip;
+    GUID format;
+    bool replace;
+    bool pngCopy;
+    int sequence;
+    BY_HANDLE_FILE_INFORMATION expected{};
+    bool confirmed = false;
+};
+
+struct Destination {
+    bool exporting = false;
+    std::unique_ptr<SaveRequest> queued;
+};
+
+struct PathLess {
+    bool operator()(const std::wstring& a, const std::wstring& b) const noexcept {
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+    }
+};
+
+std::map<std::wstring, Destination, PathLess> pending;
+std::mutex savesMutex;
+constexpr auto DestinationBusy = L"Another save is writing to this file. Wait for it to finish or choose a different filename.";
+
+// Normalize spelling without resolving links or probing a network folder on the UI thread.
+std::wstring DestinationKey(const std::wstring& path) {
+    std::error_code error;
+    auto absolute = std::filesystem::absolute(path, error);
+    return (error ? std::filesystem::path(path) : absolute).lexically_normal().wstring();
+}
+
+// The export closure owns the reservation, including when submission or encoding fails.
+class ExportDestination {
+    using Slot = decltype(pending)::iterator;
+    std::optional<Slot> slot;
+public:
+    ExportDestination() = default;
+    ExportDestination(ExportDestination&& other) noexcept : slot(std::exchange(other.slot, std::nullopt)) {}
+    ~ExportDestination() {
+        if (slot) {
+            std::lock_guard lock(savesMutex);
+            pending.erase(*slot);
+        }
+    }
+    bool Reserve(const std::wstring& path) {
+        auto key = DestinationKey(path);
+        std::lock_guard lock(savesMutex);
+        auto [entry, inserted] = pending.try_emplace(std::move(key));
+        if (!inserted) return false;
+        entry->second.exporting = true;
+        slot = entry;
+        return true;
+    }
+};
+}
+
+
+static bool SameFileVersion(const BY_HANDLE_FILE_INFORMATION& a, const BY_HANDLE_FILE_INFORMATION& b) {
+    return a.dwFileAttributes && b.dwFileAttributes &&
+        a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+        a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow &&
+        a.nFileSizeHigh == b.nFileSizeHigh && a.nFileSizeLow == b.nFileSizeLow &&
+        CompareFileTime(&a.ftCreationTime, &b.ftCreationTime) == 0 &&
+        CompareFileTime(&a.ftLastWriteTime, &b.ftLastWriteTime) == 0;
+}
+
+static bool ReadFileVersion(const std::wstring& path, BY_HANDLE_FILE_INFORMATION& info) {
+    wil::unique_hfile file(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    if (!file) return GetLastError() == ERROR_FILE_NOT_FOUND; // Missing is distinct from inaccessible.
+    return GetFileInformationByHandle(file.get(), &info) != FALSE;
+}
+
+void ViewerApp::SaveImage(const BY_HANDLE_FILE_INFORMATION* approved) try {
+    if (m_ctx.isLoading) return;
     if (HasCrop()) {
         SaveImageAs();
         return;
@@ -251,7 +422,7 @@ void ViewerApp::SaveImage() try {
         return;
     }
 
-    const std::wstring originalPath = m_ctx.imageFiles[m_ctx.currentImageIndex];
+    const std::wstring originalPath = m_ctx.ImagePath(m_ctx.currentImageIndex);
     if (m_ctx.rotationAngle == 0 && !m_ctx.isFlippedHorizontal) {
         MessageBoxW(m_ctx.hWnd, Tr(StrId::NoChanges), Tr(StrId::Save), MB_OK | MB_ICONINFORMATION);
         return;
@@ -263,88 +434,137 @@ void ViewerApp::SaveImage() try {
         return;
     }
 
-    // Track the latest save request for each file to allow superseding rapid saves
-    static std::map<std::wstring, uint64_t> s_pendingSaves;
-    static std::mutex s_savesMutex;
+    auto request = std::make_unique<SaveRequest>();
+    ComPtr<IWICBitmapSource> cached;
+    {
+        std::lock_guard lock(m_ctx.wicMutex);
+        if (m_ctx.wicConverterOriginal) {
+            request->fileMemory = m_ctx.rawFileData.ptr;
+            request->byteCount = static_cast<DWORD>(m_ctx.rawFileData.size());
+            // Leave the source empty for the worker to decode at full resolution.
+            if (!m_ctx.isDownscaled && !m_ctx.wicStream) cached = m_ctx.wicConverterOriginal;
+            request->rotation = m_ctx.rotationAngle;
+            request->flip = m_ctx.isFlippedHorizontal;
+            request->sequence = m_ctx.loadSequenceId;
+            request->format = m_ctx.originalContainerFormat;
+        }
+    }
+    if (!cached && (!request->fileMemory || !request->byteCount)) {
+        MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
+        return;
+    }
 
+    auto queueSave = [this, &request, &cached, approved](std::wstring path, bool replace, bool pngCopy) {
+        if (cached && FAILED(request->pixels.Capture(m_ctx.wicFactory.Get(), cached.Get()))) {
+            MessageBoxW(m_ctx.hWnd, L"Could not capture image pixels.", L"Save Error", MB_ICONERROR);
+            return;
+        }
+        request->replace = replace;
+        request->pngCopy = pngCopy;
+        auto key = DestinationKey(path);
+        std::unique_lock lock(savesMutex);
+        auto [slot, inserted] = pending.try_emplace(std::move(key));
+        // A case-sensitive directory can contain two distinct names. Never pass
+        // one file's pixels to a worker publishing under another spelling.
+        if (!inserted && (slot->second.exporting || slot->first != key)) {
+            lock.unlock();
+            MessageBoxW(m_ctx.hWnd, DestinationBusy, Tr(StrId::Save), MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        if (!pngCopy) {
+            auto& state = *m_ctx.ioState;
+            std::lock_guard stateLock(state.mutex);
+            state.conflict.reset();
+            request->confirmed = approved != nullptr;
+            request->expected = approved ? *approved : state.originalFile;
+        }
+        slot->second.queued.swap(request);
+        lock.unlock();
+        if (!inserted) return;
 
-    auto queueSave = [this](ComPtr<IWICBitmapSource> source, std::shared_ptr<BYTE[]> fileMemory,
-        const std::wstring& path, const GUID& format, DWORD moveFlags, bool pngCopy) {
-        static std::atomic<uint64_t> nextSaveId{0};
-        const uint64_t saveId = ++nextSaveId;
-        const std::wstring tempPath = path + L"." + std::to_wstring(GetCurrentProcessId()) +
-            L"." + std::to_wstring(saveId) + L".tmp_save";
-        const int sequence = m_ctx.loadSequenceId;
-        // Installed before copying job captures or registering the request.
-        auto cleanup = [&]() noexcept {
-            DeleteFileW(tempPath.c_str());
-            std::lock_guard lock(s_savesMutex);
-            const auto it = s_pendingSaves.find(path);
-            if (it != s_pendingSaves.end() && it->second == saveId) s_pendingSaves.erase(it);
-        };
-        auto rejected = wil::scope_exit([&] { cleanup(); });
-        auto failed = [this, path, tempPath, saveId](HRESULT) noexcept {
-            DeleteFileW(tempPath.c_str());
-            std::lock_guard lock(s_savesMutex);
-            const auto it = s_pendingSaves.find(path);
-            if (it == s_pendingSaves.end() || it->second != saveId) return;
-            s_pendingSaves.erase(it);
+        auto failed = [this, slot](HRESULT) noexcept {
+            std::unique_lock lock(savesMutex);
+            auto discarded = pending.extract(slot);
+            lock.unlock();
             if (!m_ctx.isShuttingDown) PostMessageW(m_ctx.hWnd, WM_APP_PNG_SAVE_FAILED, 0, 0);
         };
-        {
-            std::lock_guard lock(s_savesMutex);
-            s_pendingSaves[path] = saveId;
-        }
-        const bool submitted = m_ctx.RunBackgroundTask(
-            [this, source, fileMemory, path = std::wstring(path), tempPath, format, moveFlags, saveId, pngCopy, sequence]() mutable {
-                // A temporary file is removed on success, supersession, or exception.
-                auto removeTemp = wil::scope_exit([&] { DeleteFileW(tempPath.c_str()); });
+        m_ctx.RunBackgroundTask([this, slot, path = std::move(path)]() mutable {
+            HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            auto cleanupCOM = wil::scope_exit([&] { if (SUCCEEDED(init)) CoUninitialize(); });
+            ComPtr<IWICImagingFactory> factory;
+            HRESULT ready = init;
+            if (SUCCEEDED(ready)) ready = CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+            for (;;) {
+                std::unique_ptr<SaveRequest> job;
                 {
-                    std::lock_guard lock(s_savesMutex);
-                    const auto it = s_pendingSaves.find(path);
-                    if (it == s_pendingSaves.end() || it->second != saveId) return;
+                    std::lock_guard guard(savesMutex);
+                    job = std::move(slot->second.queued);
                 }
-                HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-                if (SUCCEEDED(hr)) {
-                    wil::unique_couninitialize_call cleanupCOM;
-                    hr = EncodeAndSaveImage(source, tempPath, format);
-                }
-                bool saved = false;
+
+                auto temp = Microsoft::WRL::Make<SaveStream>();
+                ComPtr<IWICBitmapSource> source;
+                HRESULT hr = ready;
+                if (SUCCEEDED(hr)) hr = job->pixels.section ? job->pixels.Open(source) :
+                    DecodeSaveFrame(factory.Get(), job->fileMemory, job->byteCount, source);
+                if (SUCCEEDED(hr)) hr = ApplySaveTransform(factory.Get(), source, job->rotation, job->flip);
+                if (SUCCEEDED(hr)) hr = temp ? temp->Create(path) : E_OUTOFMEMORY;
+                if (SUCCEEDED(hr)) hr = EncodeImage(factory.Get(), source, temp.Get(), job->format);
+
                 {
-                    std::lock_guard lock(s_savesMutex);
-                    const auto it = s_pendingSaves.find(path);
-                    if (it == s_pendingSaves.end() || it->second != saveId) return;
-                    saved = SUCCEEDED(hr) && MoveFileExW(tempPath.c_str(), path.c_str(), moveFlags);
-                    s_pendingSaves.erase(it);
+                    std::lock_guard guard(savesMutex);
+                    if (slot->second.queued) continue;
                 }
-                if (!saved) {
-                    PostMessageW(m_ctx.hWnd, WM_APP_PNG_SAVE_FAILED, 0, 0);
-                } else if (!pngCopy) {
-                    WIN32_FILE_ATTRIBUTE_DATA attributes{};
-                    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes)) return;
+                BY_HANDLE_FILE_INFORMATION observed{};
+                bool conflict = false;
+                if (SUCCEEDED(hr) && !job->pngCopy) {
+                    if (!ReadFileVersion(path, observed)) hr = E_FAIL;
+                    else if (!observed.dwFileAttributes) {
+                        conflict = !job->confirmed || job->expected.dwFileAttributes != 0;
+                        job->replace = false; // Never replace a file that appears after this check.
+                    } else conflict = !SameFileVersion(job->expected, observed);
+                }
+                {
+                    std::lock_guard guard(savesMutex);
+                    if (slot->second.queued) continue;
+                }
+                BY_HANDLE_FILE_INFORMATION published{};
+                const bool saved = SUCCEEDED(hr) && !conflict &&
+                    SUCCEEDED(temp->Publish(path, job->replace, job->pngCopy ? nullptr : &published));
+
+                std::unique_lock guard(savesMutex);
+                if (!job->pngCopy && (saved || conflict)) {
                     auto& state = *m_ctx.ioState;
-                    std::lock_guard lock(state.mutex);
-                    // Workers can finish querying attributes out of commit order.
-                    if (sequence != m_ctx.loadSequenceId || saveId <= state.latestSaveId) return;
-                    state.latestSaveId = saveId;
-                    state.savedSequence = sequence;
-                    state.savedPath = std::move(path);
-                    state.savedWriteTime = attributes.ftLastWriteTime;
-                    PostMessageW(m_ctx.hWnd, WM_APP_IO_READY, 0, 0);
+                    std::lock_guard stateLock(state.mutex);
+                    if (saved && slot->second.queued && slot->second.queued->sequence == job->sequence &&
+                        !slot->second.queued->confirmed) slot->second.queued->expected = published;
+                    if (conflict && job->sequence != m_ctx.loadSequenceId && !slot->second.queued) {
+                        // Navigation discarded the edits, so a retry would target the wrong image.
+                        PostMessageW(m_ctx.hWnd, WM_APP_PNG_SAVE_FAILED, 0, 0);
+                    } else if (job->sequence == m_ctx.loadSequenceId) {
+                        if (saved) {
+                            state.originalFile = published;
+                            state.savedSequence = job->sequence;
+                            state.savedPath = path;
+                            state.savedWriteTime = published.ftLastWriteTime;
+                        } else if (!slot->second.queued) {
+                            state.conflict.emplace(SaveConflict{path, job->sequence, observed});
+                        }
+                        if (!PostMessageW(m_ctx.hWnd, WM_APP_IO_READY, 0, 0))
+                            state.notificationFailed = true;
+                    }
                 }
-            }, failed);
-        if (submitted) rejected.release();
+                if (slot->second.queued) continue;
+                pending.erase(slot);
+                guard.unlock();
+                if (!saved && !conflict) PostMessageW(m_ctx.hWnd, WM_APP_PNG_SAVE_FAILED, 0, 0);
+                return;
+            }
+        }, failed);
     };
 
     const wchar_t* ext = PathFindExtensionW(originalPath.c_str());
     if (SavesAsPngCopy(ext)) {
-        auto fileMemory = m_ctx.rawFileData.ptr;
-        auto source = GetSaveSource();
-        if (!source) {
-            MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
-            return;
-        }
-
         wchar_t folder[MAX_PATH]{};
         const DWORD length = GetFullPathNameW(originalPath.c_str(), ARRAYSIZE(folder), folder, nullptr);
         wchar_t newPath[MAX_PATH] = L"Untitled.png";
@@ -373,30 +593,16 @@ void ViewerApp::SaveImage() try {
         }
 
         const std::wstring finalPath = newPath;
-        const DWORD moveFlags = GetFileAttributesW(finalPath.c_str()) == INVALID_FILE_ATTRIBUTES ? 0 : MOVEFILE_REPLACE_EXISTING;
-        queueSave(source, fileMemory, finalPath, GUID_ContainerFormatPng, moveFlags, true);
+        request->format = GUID_ContainerFormatPng;
+        queueSave(finalPath, GetFileAttributesW(finalPath.c_str()) != INVALID_FILE_ATTRIBUTES, true);
         return;
     }
 
-    GUID containerFormat{};
-    {
-        std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-        containerFormat = m_ctx.originalContainerFormat;
-    }
-
-    if (containerFormat == GUID_NULL) {
+    if (request->format == GUID_NULL) {
         MessageBoxW(m_ctx.hWnd, L"Could not determine original file format. Use 'Save As'.", L"Save Error", MB_ICONERROR);
         return;
     }
-
-    ComPtr<IWICBitmapSource> source = GetSaveSource();
-    if (!source) {
-        MessageBoxW(m_ctx.hWnd, L"Could not get image source to save.", L"Save Error", MB_ICONERROR);
-        return;
-    }
-
-    queueSave(source, m_ctx.rawFileData.ptr, originalPath, containerFormat,
-        MOVEFILE_REPLACE_EXISTING, false);
+    queueSave(originalPath, true, false);
 } catch (...) {
     MessageBoxW(m_ctx.hWnd, L"Could not start saving the image. There may not be enough memory or system resources.",
         L"Save Error", MB_OK | MB_ICONERROR);
@@ -697,6 +903,13 @@ ExportSnapshot ViewerApp::CaptureExportSnapshot(const WICRect* crop) {
     if (m_ctx.isLoading) return snapshot;
     snapshot.source = m_ctx.isAnimated ? m_ctx.currentAnimatedConverter : m_ctx.wicConverterOriginal;
     if (!snapshot.source) return snapshot;
+    // Playback writes into the displayed bitmap. Freeze only frames that leave the UI thread.
+    if (m_ctx.isAnimated && snapshot.source.Get() == m_ctx.animationCanvas.Get()) {
+        ComPtr<IWICBitmap> frozen;
+        if (FAILED(m_ctx.wicFactory->CreateBitmapFromSource(snapshot.source.Get(), WICBitmapCacheOnLoad, &frozen)))
+            return {};
+        snapshot.source = std::move(frozen);
+    }
     snapshot.bytes = m_ctx.rawFileData.ptr;
     snapshot.byteCount = static_cast<DWORD>(m_ctx.rawFileData.size());
     snapshot.rotation = m_ctx.rotationAngle;
@@ -704,9 +917,7 @@ ExportSnapshot ViewerApp::CaptureExportSnapshot(const WICRect* crop) {
     snapshot.sequence = m_ctx.loadSequenceId;
     snapshot.originalPath = m_ctx.loadingFilePath;
     snapshot.protectOriginal = m_ctx.isAnimated || (m_ctx.isDownscaled && !m_ctx.wicStream);
-    ComPtr<IWICBitmap> cached;
-    snapshot.independentDecode = m_ctx.wicStream && !m_ctx.isAnimated &&
-        (m_ctx.isDownscaled || FAILED(snapshot.source.As(&cached)));
+    snapshot.independentDecode = m_ctx.wicStream && !m_ctx.isAnimated;
     if (crop) {
         snapshot.crop = *crop;
         if (m_ctx.isDownscaled && !m_ctx.wicStream) {
@@ -740,9 +951,20 @@ bool ViewerApp::StartExport(ExportSnapshot snapshot, const std::wstring& path, c
         return false;
     }
     if (!snapshot.source) return false;
+    ExportDestination destination;
+    if (!wallpaper && !destination.Reserve(path)) {
+        MessageBoxW(m_ctx.hWnd, DestinationBusy, L"Export", MB_OK | MB_ICONINFORMATION);
+        return false;
+    }
     const auto originalPath = snapshot.originalPath;
-    const bool started = m_ctx.RunIoTask(2, [snapshot = std::move(snapshot), path, format,
-        loadExport, width, height, wallpaper, percentage, originalPath]() mutable {
+    ExportPixels pixels;
+    if (!snapshot.independentDecode && FAILED(pixels.Capture(m_ctx.wicFactory.Get(), snapshot.source.Get()))) {
+        MessageBoxW(m_ctx.hWnd, L"Could not capture image pixels.", L"Export Error", MB_ICONERROR);
+        return false;
+    }
+    snapshot.source.Reset();
+    const bool started = m_ctx.RunIoTask(2, [snapshot = std::move(snapshot), pixels = std::move(pixels), path, format,
+        loadExport, width, height, wallpaper, percentage, originalPath, destination = std::move(destination)]() mutable {
         ImageIoResult result;
         result.sequence = snapshot.sequence;
         result.path = path;
@@ -763,12 +985,13 @@ bool ViewerApp::StartExport(ExportSnapshot snapshot, const std::wstring& path, c
                 RETURN_IF_FAILED(image->GetSize(&w, &h));
                 return checkSize(image, w, h);
             };
-            auto source = snapshot.source;
-            RETURN_IF_FAILED(checkSource(source.Get()));
+            ComPtr<IWICBitmapSource> source;
             if (snapshot.independentDecode) {
                 RETURN_IF_FAILED(DecodeSaveFrame(factory.Get(), snapshot.bytes, snapshot.byteCount, source));
-                RETURN_IF_FAILED(checkSource(source.Get()));
+            } else {
+                RETURN_IF_FAILED(pixels.Open(source));
             }
+            RETURN_IF_FAILED(checkSource(source.Get()));
             if (snapshot.crop || snapshot.protectOriginal) {
                 // Check aliases on the worker: filesystem::equivalent may touch a remote file.
                 std::error_code error;
@@ -784,14 +1007,7 @@ bool ViewerApp::StartExport(ExportSnapshot snapshot, const std::wstring& path, c
             }
             if (snapshot.rotation || snapshot.flip) {
                 RETURN_IF_FAILED(checkSource(source.Get()));
-                ComPtr<IWICBitmapFlipRotator> rotator;
-                RETURN_IF_FAILED(factory->CreateBitmapFlipRotator(&rotator));
-                auto options = static_cast<WICBitmapTransformOptions>(snapshot.rotation == 90 ? WICBitmapTransformRotate90 :
-                    snapshot.rotation == 180 ? WICBitmapTransformRotate180 : snapshot.rotation == 270 ? WICBitmapTransformRotate270 : WICBitmapTransformRotate0);
-                if (snapshot.flip) options = static_cast<WICBitmapTransformOptions>(options |
-                    (snapshot.rotation % 180 == 0 ? WICBitmapTransformFlipHorizontal : WICBitmapTransformFlipVertical));
-                RETURN_IF_FAILED(rotator->Initialize(source.Get(), options));
-                source = rotator;
+                RETURN_IF_FAILED(ApplySaveTransform(factory.Get(), source, snapshot.rotation, snapshot.flip));
             }
             if (width && height) {
                 RETURN_IF_FAILED(checkSize(source.Get(), width, height));
@@ -812,13 +1028,14 @@ bool ViewerApp::StartExport(ExportSnapshot snapshot, const std::wstring& path, c
                 else return HRESULT_FROM_WIN32(status);
                 if (!CreateDirectoryW(folder.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return HRESULT_FROM_WIN32(GetLastError());
                 result.path = folder + L"\\wallpaper.bmp";
+                if (!destination.Reserve(result.path)) return HRESULT_FROM_WIN32(ERROR_BUSY);
             }
             // Encode beside the destination; an unsuccessful encode leaves existing files intact.
-            const auto temp = result.path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64()) + L".tmp_export";
-            auto removeTemp = wil::scope_exit([&] { DeleteFileW(temp.c_str()); });
-            HRESULT hr = EncodeImage(factory.Get(), source, temp, format);
-            if (SUCCEEDED(hr) && !MoveFileExW(temp.c_str(), result.path.c_str(), MOVEFILE_REPLACE_EXISTING)) hr = HRESULT_FROM_WIN32(GetLastError());
-            if (FAILED(hr)) { DeleteFileW(temp.c_str()); return hr; }
+            auto temp = Microsoft::WRL::Make<SaveStream>();
+            if (!temp) return E_OUTOFMEMORY;
+            RETURN_IF_FAILED(temp->Create(result.path));
+            RETURN_IF_FAILED(EncodeImage(factory.Get(), source, temp.Get(), format));
+            RETURN_IF_FAILED(temp->Publish(result.path, true));
             if (wallpaper && !SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, result.path.data(), SPIF_SENDCHANGE | SPIF_UPDATEINIFILE)) return E_FAIL;
             return S_OK;
         };
@@ -829,17 +1046,35 @@ bool ViewerApp::StartExport(ExportSnapshot snapshot, const std::wstring& path, c
     return started;
 }
 
-void ViewerApp::OnIoReady() {
+void ViewerApp::OnIoReady(bool recovery) {
+    std::optional<SaveConflict> conflict;
     std::optional<ImageIoResult> results[3];
     {
         std::lock_guard lock(m_ctx.ioState->mutex);
         auto& state = *m_ctx.ioState;
+        if (recovery && !state.notificationFailed) return;
+        state.notificationFailed = false;
+        conflict.swap(state.conflict);
         if (!state.savedPath.empty()) {
             if (state.savedSequence == m_ctx.loadSequenceId && state.savedPath == m_ctx.loadingFilePath)
                 m_ctx.lastWriteTime = state.savedWriteTime;
             state.savedPath.clear();
         }
         for (int i = 0; i < 3; ++i) results[i].swap(m_ctx.ioState->results[i]);
+    }
+    if (conflict) {
+        auto current = [&] {
+            return conflict->sequence == m_ctx.loadSequenceId && conflict->path == m_ctx.loadingFilePath &&
+                m_ctx.currentImageIndex >= 0 && m_ctx.currentImageIndex < static_cast<int>(m_ctx.imageFiles.size()) &&
+                conflict->path == m_ctx.ImagePath(m_ctx.currentImageIndex);
+        };
+        const wchar_t* message = conflict->observed.dwFileAttributes ?
+            L"The original file has changed or could not be verified. Overwrite it?\n\n"
+            L"Choose No to keep the file, then use Save As to save your edits separately." :
+            L"The original file is missing. Recreate it with your edits?";
+        if (current() && MessageBoxW(m_ctx.hWnd, message, Tr(StrId::Save),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES && current())
+            SaveImage(&conflict->observed);
     }
     for (int i = 0; i < 3; ++i) {
         if (!results[i]) continue;
@@ -862,7 +1097,8 @@ void ViewerApp::OnIoReady() {
             }
         } else {
             if (FAILED(result.hr)) {
-                const wchar_t* message = result.hr == E_OUTOFMEMORY || result.hr == E_INVALIDARG ?
+                const wchar_t* message = result.hr == HRESULT_FROM_WIN32(ERROR_BUSY) ? DestinationBusy :
+                    result.hr == E_OUTOFMEMORY || result.hr == E_INVALIDARG ?
                     L"This export exceeds the image size or processing budget. Choose smaller dimensions or a smaller source image." :
                     L"Could not export the image. Check the destination and choose a different filename if necessary.";
                 MessageBoxW(m_ctx.hWnd, message, L"Export Error", MB_OK | MB_ICONERROR);
@@ -873,6 +1109,9 @@ void ViewerApp::OnIoReady() {
             }
         }
     }
+    if (!m_ctx.ioBusy[0] && !m_ctx.ioBusy[1] && !m_ctx.ioBusy[2])
+        KillTimer(m_ctx.hWnd, IO_RECOVERY_TIMER_ID);
+    if (m_ctx.hDetailsDialog) PostMessageW(m_ctx.hDetailsDialog, WM_APP_IO_READY, 0, 0);
 }
 
 void ViewerApp::ProbeAutoRefresh() {

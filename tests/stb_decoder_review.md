@@ -43,7 +43,8 @@ this intentionally removes the old damaged-metadata salvage behavior. Standard
 formats renamed to custom extensions are rejected before the custom pixel decode.
 Windows codec support for other formats is unaffected.
 
-The production pixel APIs are `stbi_load_from_memory(..., 4)` and the local
+The production pixel APIs are `stbi_load_from_memory` (3 channels for RGB inputs,
+4 otherwise) and the local
 `stbi__hdr_load_rows(..., 3, ...)`, plus `stbi_image_free`. The viewer never calls
 `stbi_load_gif_from_memory`, enables stb vertical flipping, or uses stb file or
 callback I/O. Before this change, single-image GIF parsing was still reachable

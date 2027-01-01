@@ -37,6 +37,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <mutex>
+#include <condition_variable>
 #include <memory>
 #include <atomic>
 #include <chrono>
@@ -84,6 +85,7 @@ constexpr UINT KEYBINDING_TIMER_ID = 7;
 constexpr UINT SLIDESHOW_TIMER_ID = 8;
 constexpr UINT PASTE_RETRY_TIMER_ID = 9;
 constexpr UINT ANIMATION_COMPOSE_TIMER_ID = 10;
+constexpr UINT IO_RECOVERY_TIMER_ID = 11;
 
 enum class BackgroundColor {
     Grey = 0,
@@ -191,15 +193,23 @@ struct ImageIoResult {
     bool loadExport = false;
     UINT percentage = 0;
 };
+struct SaveConflict {
+    std::wstring path;
+    int sequence;
+    BY_HANDLE_FILE_INFORMATION observed;
+};
 struct ImageIoState {
     std::mutex mutex;
+    std::condition_variable exportFinished;
+    bool notificationFailed = false;
     HWND window = nullptr;
     unsigned detailJobs = 0;
     bool retryDetail = false;
-    uint64_t latestSaveId = 0;
     int savedSequence = -1;
     std::wstring savedPath;
     FILETIME savedWriteTime{};
+    BY_HANDLE_FILE_INFORMATION originalFile{};
+    std::optional<SaveConflict> conflict;
     std::optional<ImageIoResult> results[3]; // metadata, refresh, export
 };
 struct ExportSnapshot {
@@ -288,6 +298,11 @@ struct AppContext {
     ComPtr<ID2D1BitmapBrush> checkerboardBrush = nullptr;
     BackgroundColor bgColor = BackgroundColor::Grey;
     std::vector<std::wstring> imageFiles;
+    // Empty for full-path lists. Compact lists share one prefix including the separator.
+    std::wstring imageFilePrefix;
+    std::wstring ImagePath(size_t index) const {
+        return imageFilePrefix.empty() ? imageFiles[index] : imageFilePrefix + imageFiles[index];
+    }
     int currentImageIndex = -1;
     int pendingNavigationIndex = -1;
     float zoomFactor = 1.0f;
@@ -329,18 +344,32 @@ struct AppContext {
     ULONGLONG loadStartTime = 0;
 
     std::wstring loadingFilePath;
+    const wchar_t* LoadingEntry() const {
+        return imageFilePrefix.empty() ? loadingFilePath.c_str() : PathFindFileNameW(loadingFilePath.c_str());
+    }
     std::wstring imageTitleDetails;
     int titleZoomPercent = -1;
     GUID originalContainerFormat = {};
     bool startAtEnd = false;
 
     std::vector<std::wstring> stagedImageFiles;
+    std::wstring stagedFilePrefix;
+    struct DirectoryRequest {
+        std::wstring directory;
+        int id;
+        SortCriteria criteria;
+        bool ascending;
+    };
+    // Protected by wicMutex. Only the latest waiting request is retained.
+    std::optional<DirectoryRequest> pendingDirectoryScan;
+    bool directoryWorkerActive = false;
     std::atomic<int> directoryScanId{ 0 };
     std::atomic<bool> directoryScanPending{ false };
     int stagedDirectoryScanId = -1;
 
     bool isSvg = false;
     FastByteBuffer svgData;
+    bool svgCreationAttempted = false;
     ComPtr<ID2D1SvgDocument> svgDocument = nullptr;
 
     HWND hDetailsDialog = nullptr;
@@ -376,6 +405,7 @@ struct AppContext {
         UINT height = 0;
         UINT bitsPerPixel = 0;
         WIN32_FILE_ATTRIBUTE_DATA attributes{};
+        BY_HANDLE_FILE_INFORMATION originalFile{};
         double dpiX = 0, dpiY = 0;
         UINT orientation = 1;
         bool downscaled = false;
@@ -393,7 +423,7 @@ struct AppContext {
     std::chrono::steady_clock::time_point animationDeadline{};
     ComPtr<ID2D1Bitmap> animationD2DBitmap;
     std::vector<AnimationFrameMetadata> animationFrameMetadata;
-    std::vector<BYTE> animationCanvas;
+    ComPtr<IWICBitmap> animationCanvas;
     std::vector<BYTE> animationCanvasPrev;
     std::vector<BYTE> animationScratch;
     bool animationCompositePending = false;
@@ -446,6 +476,18 @@ struct AppContext {
     std::shared_ptr<ImageIoState> ioState = std::make_shared<ImageIoState>();
     bool ioBusy[3]{};
 
+    // The UI thread is the only consumer once the message loop has exited.
+    HRESULT FinishPendingExport() {
+        if (!ioBusy[2]) return S_OK;
+        std::unique_lock lock(ioState->mutex);
+        auto& result = ioState->results[2];
+        ioState->exportFinished.wait(lock, [&] { return result.has_value(); });
+        const HRESULT hr = result->hr;
+        result.reset();
+        ioBusy[2] = false;
+        return hr;
+    }
+
     template<class Func> bool RunIoTask(int kind, Func&& work) {
         if (ioBusy[kind]) return false;
         auto state = ioState;
@@ -455,23 +497,36 @@ struct AppContext {
             const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             if (SUCCEEDED(hr)) {
                 wil::unique_couninitialize_call cleanup;
-                try { result = job(); }
+                // Destroy the invoked closure before COM teardown and result publication.
+                try { auto invoke = std::move(job); result = invoke(); }
                 catch (const std::bad_alloc&) { result.hr = E_OUTOFMEMORY; }
                 catch (...) { result.hr = E_FAIL; }
             } else result.hr = hr;
             std::lock_guard lock(state->mutex);
-            if (state->window) {
+            if (kind == 2 || state->window) {
                 state->results[kind] = std::move(result);
-                PostMessageW(state->window, WM_APP_IO_READY, 0, 0);
+                if (kind == 2) state->exportFinished.notify_one();
+                if (state->window && !PostMessageW(state->window, WM_APP_IO_READY, 0, 0))
+                    state->notificationFailed = true;
             }
         };
         using Task = decltype(task);
         auto* pending = new (std::nothrow) Task(std::move(task));
         if (!pending) return false;
+        // Arm on the UI thread before submission. Other jobs share the same deadline.
+        const bool first = !ioBusy[0] && !ioBusy[1] && !ioBusy[2];
+        if (first && (!hWnd || !SetTimer(hWnd, IO_RECOVERY_TIMER_ID, 500, nullptr))) {
+            delete pending;
+            return false;
+        }
         if (!TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE, void* context) {
             std::unique_ptr<Task> owned(static_cast<Task*>(context));
             (*owned)();
-        }, pending, nullptr)) { delete pending; return false; }
+        }, pending, nullptr)) {
+            if (first) KillTimer(hWnd, IO_RECOVERY_TIMER_ID);
+            delete pending;
+            return false;
+        }
         ioBusy[kind] = true;
         return true;
     }
@@ -483,6 +538,13 @@ struct AppContext {
     // Thread Management
     std::atomic<int> activeBackgroundThreads{ 0 };
     std::atomic<bool> isShuttingDown{ false };
+
+    // Called after the UI message loop stops submitting work, without holding
+    // any locks needed by workers or their failure handlers.
+    void DrainBackgroundTasks() {
+        isShuttingDown = true;
+        while (activeBackgroundThreads != 0) Sleep(10);
+    }
 
     // Failure handlers also run for rejected submissions and shutdown cancellation.
     // They must not throw, and may run on either the submitting or worker thread.
@@ -548,6 +610,10 @@ public:
     void SetImageTitleDetails(UINT bitsPerPixel, LONGLONG fileSize = 0);
     void UpdateWindowTitleOnZoom();
     void OpenFileAction();
+    void LoadImageAtIndex(int index, bool startAtEnd = false, int navigationIndex = -1) {
+        if (m_ctx.imageFilePrefix.empty()) LoadImageFromFile(m_ctx.imageFiles[index], startAtEnd, navigationIndex);
+        else LoadImageFromFile(m_ctx.ImagePath(index), startAtEnd, navigationIndex);
+    }
     void LoadImageFromFile(const std::wstring& filePath, bool startAtEnd = false, int navigationIndex = -1);
     void FinalizeImageLoad(bool success, int foundIndex);
     void OnImageReady(AppContext::ImageLoadStatus status, int seqId);
@@ -562,8 +628,8 @@ public:
     void StartDirectoryScan();
     void CleanupLoadingThread();
     std::vector<std::wstring> ScanDirectory(const std::wstring& directoryPath,
-        int scanId, SortCriteria criteria, bool ascending);
-    void SaveImage();
+        int scanId, SortCriteria criteria, bool ascending, std::wstring* sharedPrefix = nullptr);
+    void SaveImage(const BY_HANDLE_FILE_INFORMATION* approved = nullptr);
     void SaveImageAs();
     void ResizeImageAction();
     void ApplyEffectsToView();
@@ -573,7 +639,7 @@ public:
     bool GetCropImageSize(UINT& width, UINT& height);
     D2D1::Matrix3x2F CropWindowTransform(UINT width, UINT height);
     int HitTestCropHandle(D2D1_POINT_2F pointer, const D2D1::Matrix3x2F& transform) const;
-    bool IsOverCropHandle(POINT pt);
+    LPCWSTR CropCursorAt(POINT pt);
     void StartCropDrag(POINT pt);
     void UpdateCropDrag(POINT pt);
     void DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
@@ -608,7 +674,7 @@ public:
     void FlipImage();
     bool GetCurrentImageSize(UINT* width, UINT* height);
     ImageProperties GetCurrentOsdProperties();
-    void OnIoReady();
+    void OnIoReady(bool recovery = false);
     void ProbeAutoRefresh();
     ExportSnapshot CaptureExportSnapshot(const WICRect* crop = nullptr);
     bool StartExport(ExportSnapshot snapshot, const std::wstring& path, const GUID& format,
@@ -632,6 +698,9 @@ private:
     void RunImageLoadWorker();
     AppContext::ImageLoadStatus DecodeImage(const AppContext::ImageLoadRequest& request, AppContext::ImageLoadResult& result);
 
+    // Run initializes COM after processing command-line-only requests.
+    // Destroy the context and all its interfaces before leaving the UI apartment.
+    std::optional<wil::unique_couninitialize_call> uiApartment;
     AppContext m_ctx;
     HWND m_toolbar = nullptr;
     wil::unique_hfont m_toolbarIconFont;
@@ -684,10 +753,7 @@ private:
         return nullptr;
     }
 
-    static HRESULT EncodeImage(IWICImagingFactory* factory, ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
-    HRESULT EncodeAndSaveImage(ComPtr<IWICBitmapSource> source, const std::wstring& filePath, const GUID& containerFormat);
-    ComPtr<IWICBitmapSource> GetSaveSource();
-    ComPtr<IWICBitmapSource> ApplyTransform(ComPtr<IWICBitmapSource> source);
+    static HRESULT EncodeImage(IWICImagingFactory* factory, ComPtr<IWICBitmapSource> source, IStream* stream, const GUID& containerFormat);
 
     // IO Helpers
     bool IsSequenceValid(int seqId);

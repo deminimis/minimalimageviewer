@@ -68,7 +68,6 @@ void ViewerApp::UpdateViewToCurrentFrame() {
             m_ctx.wicConverterOriginal = source;
             m_ctx.wicConverter = source;
             m_ctx.d2dBitmap = nullptr;
-            m_ctx.animationD2DBitmap.Reset();
         }
     }
     if (!m_ctx.isAnimated) ApplyEffectsToView();

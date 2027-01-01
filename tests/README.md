@@ -8,6 +8,7 @@ in the [README](../README.md), and the release overview is in the
 | Area | Instructions and recorded results |
 | --- | --- |
 | Startup residency, timer resolution, GIF timing, and profiling script | [Startup profile](startup_profile.md) |
+| Repeated navigation, cancellation, memory and handle growth | [Navigation and memory](navigation_memory.md) |
 | Folder scans, sort order, cancellation, and current-image retention | [Folder browsing](folder_browsing.md) |
 | Background metadata, Auto Refresh, exports, and navigation during encoding | [Image I/O jobs](image_io_jobs.md) |
 | Clipboard, SVG, GIF, resize, and export budgets | [Operation limits](operation_limits.md) |

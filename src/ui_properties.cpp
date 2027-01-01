@@ -356,7 +356,7 @@ INT_PTR CALLBACK ViewerApp::ImageDetailsDialogProc(HWND hDlg, UINT message, WPAR
 void ViewerApp::ShowImageProperties() {
     if (!CanUseCurrentFile()) return;
 
-    std::wstring filePath = m_ctx.imageFiles[m_ctx.currentImageIndex];
+    std::wstring filePath = m_ctx.ImagePath(m_ctx.currentImageIndex);
 
     // Windows property sheet
     SHObjectProperties(m_ctx.hWnd, SHOP_FILEPATH, filePath.c_str(), L"Details");

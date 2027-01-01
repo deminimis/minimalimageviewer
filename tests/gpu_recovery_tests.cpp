@@ -103,7 +103,26 @@ int wmain() {
         if (!svgUpload && !checkerBitmap && !checkerBrush && !detail && !bitmap) continue;
         Ready(app);
         ctx.isSvg = svgUpload;
-        if (svgUpload) { ctx.svgData.allocate(sizeof(svg) - 1); std::memcpy(ctx.svgData.data(), svg, sizeof(svg) - 1); }
+        if (svgUpload) {
+            auto loadSvg = [&] {
+                ctx.isSvg = true;
+                ctx.svgData.allocate(sizeof(svg) - 1);
+                std::memcpy(ctx.svgData.data(), svg, sizeof(svg) - 1);
+            };
+            loadSvg();
+            failStage = stage; hit = false; injectedError = E_FAIL;
+            app.CreateDeviceResources();
+            Check(hit && !ctx.svgDocument, "SVG creation failed");
+            hit = false;
+            app.Render();
+            app.Render();
+            Check(!hit, "repaints skip failed SVG creation");
+            app.DiscardDeviceResources();
+            Ready(app);
+            Check(ctx.svgDocument != nullptr, "new device retries failed SVG");
+            app.ResetFileImage();
+            loadSvg();
+        }
         ctx.bgColor = checkerBitmap || checkerBrush ? BackgroundColor::Transparent : BackgroundColor::Grey;
         ctx.checkerboardBrush.Reset();
         ctx.isAnimated = bitmap && bitmapUpload++ == 0;

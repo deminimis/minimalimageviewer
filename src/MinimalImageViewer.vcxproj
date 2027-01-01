@@ -38,6 +38,7 @@
     <ClInclude Include="viewer.h" />
     <ClInclude Include="version.h" />
     <ClInclude Include="operation_limits.h" />
+    <ClInclude Include="preview_scale.h" />
   </ItemGroup>
   <ItemGroup>
     <Image Include="app.ico" />

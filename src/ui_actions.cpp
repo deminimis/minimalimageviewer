@@ -82,7 +82,7 @@ void ViewerApp::DeleteCurrentImage() {
         }
     }
 
-    std::wstring filePath = m_ctx.imageFiles[m_ctx.currentImageIndex];
+    std::wstring filePath = m_ctx.ImagePath(m_ctx.currentImageIndex);
 
     ComPtr<IFileOperation> fileOp;
     HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fileOp));
@@ -130,7 +130,7 @@ void ViewerApp::DeleteCurrentImage() {
                 ? 0
                 : static_cast<int>(m_ctx.imageFiles.size()) - 1;
         }
-        LoadImageFromFile(m_ctx.imageFiles[m_ctx.currentImageIndex]);
+        LoadImageAtIndex(m_ctx.currentImageIndex);
     }
 }
 
@@ -248,8 +248,11 @@ void ViewerApp::HandlePaste() {
         !ImageLimits::Fits(width, height, ImageLimits::ClipboardPixels)) return;
     const UINT bitsPerPixel = GetBitsPerPixel(source.Get(), factory);
     if (!ImageLimits::FitsDecoded(width, height, bitsPerPixel, ImageLimits::ClipboardPixels)) return;
-    auto converter = ConvertToFormat(factory, source.Get());
-    if (!converter) return;
+    WICPixelFormatGUID format{};
+    if (FAILED(source->GetPixelFormat(&format)) || format != GUID_WICPixelFormat32bppPBGRA) {
+        source = ConvertToFormat(factory, source.Get());
+        if (!source) return;
+    }
 
     std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
     InvalidateImageLoad();
@@ -259,8 +262,8 @@ void ViewerApp::HandlePaste() {
     m_ctx.isFlippedHorizontal = false;
     ClearCrop();
     m_ctx.isCropMode = false;
-    m_ctx.wicConverter = converter;
-    m_ctx.wicConverterOriginal = converter;
+    m_ctx.wicConverter = source;
+    m_ctx.wicConverterOriginal = std::move(source);
     m_ctx.imageFiles.clear();
     m_ctx.currentImageIndex = -1;
     m_ctx.currentDirectory.clear();

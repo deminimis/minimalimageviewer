@@ -1,6 +1,7 @@
 #include "viewer.h"
 #include "exif_utils.h"
 #include "operation_limits.h"
+#include "preview_scale.h"
 #include <wincrypt.h>
 #include <memory>
 #include <format>
@@ -221,6 +222,51 @@ static void* AllocateQoiBuffer(size_t size) {
 
 #pragma warning(pop)
 
+namespace {
+// The scaler and converter read lazily, possibly after navigation. Give WIC
+// ownership of the decoder allocation without copying it into an IWICBitmap.
+using DecodedPixels = std::unique_ptr<BYTE, void(*)(void*)>;
+class DecodedBitmapSource final : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IWICBitmapSource> {
+    DecodedPixels pixels;
+    UINT width, height, channels;
+public:
+    DecodedBitmapSource(DecodedPixels data, UINT w, UINT h, UINT c) noexcept
+        : pixels(std::move(data)), width(w), height(h), channels(c) {}
+
+    STDMETHOD(GetSize)(UINT* w, UINT* h) override {
+        if (!w || !h) return E_POINTER;
+        *w = width;
+        *h = height;
+        return S_OK;
+    }
+    STDMETHOD(GetPixelFormat)(WICPixelFormatGUID* format) override {
+        if (!format) return E_POINTER;
+        *format = channels == 3 ? GUID_WICPixelFormat24bppRGB : GUID_WICPixelFormat32bppRGBA;
+        return S_OK;
+    }
+    STDMETHOD(GetResolution)(double* x, double* y) override {
+        if (!x || !y) return E_POINTER;
+        *x = *y = 96.0;
+        return S_OK;
+    }
+    STDMETHOD(CopyPalette)(IWICPalette*) override { return WINCODEC_ERR_PALETTEUNAVAILABLE; }
+    STDMETHOD(CopyPixels)(const WICRect* rect, UINT stride, UINT size, BYTE* dest) override {
+        if (!dest) return E_POINTER;
+        const WICRect r = rect ? *rect : WICRect{0, 0, static_cast<INT>(width), static_cast<INT>(height)};
+        if (r.X < 0 || r.Y < 0 || r.Width <= 0 || r.Height <= 0 ||
+            UINT(r.X) + UINT(r.Width) > width || UINT(r.Y) + UINT(r.Height) > height) return E_INVALIDARG;
+        // The source fits the checked 32-bit raster layout. The caller supplies the destination pitch.
+        const UINT row = r.Width * channels;
+        if (stride < row || uint64_t(r.Height - 1) * stride + row > size) return WINCODEC_ERR_INSUFFICIENTBUFFER;
+        const BYTE* src = pixels.get() + (r.Y * width + r.X) * channels;
+        for (int y = 0; y < r.Height; ++y)
+            memcpy(dest + y * stride, src + y * width * channels, row);
+        return S_OK;
+    }
+};
+}
+
 static constexpr DWORD MAX_SVG_FILE_SIZE = 10 * 1024 * 1024;
 
 static bool ValidateGifBudget(const FastByteBuffer& data) {
@@ -326,7 +372,8 @@ static bool ValidateSvgRaster(const wchar_t* value, IWICImagingFactory* factory,
     bytes.len = size;
     if (!bytes.ptr || !CryptStringToBinaryW(encoded, static_cast<DWORD>(length),
         CRYPT_STRING_BASE64 | CRYPT_STRING_STRICT, bytes.data(), &size, nullptr, nullptr)) return false;
-    ComPtr<IStream> stream = SHCreateMemStream(bytes.data(), size);
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(bytes.data(), size));
     ComPtr<IWICBitmapDecoder> decoder;
     ComPtr<IWICBitmapFrameDecode> frame;
     GUID format{};
@@ -343,7 +390,8 @@ static bool ValidateSvgRaster(const wchar_t* value, IWICImagingFactory* factory,
 
 static bool ValidateSvg(const FastByteBuffer& data) {
     if (data.empty() || data.size() > MAX_SVG_FILE_SIZE) return false;
-    ComPtr<IStream> stream = SHCreateMemStream(data.data(), static_cast<UINT>(data.size()));
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(data.data(), static_cast<UINT>(data.size())));
     ComPtr<IXmlReader> reader;
     if (!stream || FAILED(CreateXmlReader(IID_PPV_ARGS(&reader), nullptr)) ||
         FAILED(reader->SetProperty(XmlReaderProperty_DtdProcessing, DtdProcessing_Prohibit)) ||
@@ -541,6 +589,7 @@ void ViewerApp::InvalidateImageLoad() {
     m_ctx.completedImageLoad.reset();
     m_ctx.stagedImageFiles.clear();
     ++m_ctx.directoryScanId;
+    m_ctx.pendingDirectoryScan.reset();
     m_ctx.stagedDirectoryScanId = -1;
 }
 
@@ -577,7 +626,7 @@ void ViewerApp::RunImageLoadWorker() {
             }
         }
 
-        // Only a WIC still or animation needs its compressed bytes after decoding.
+        // Keep compressed data for stream-backed sources, previews and animations.
         if (!result.stream && result.frames.empty()) result.rawData.clear();
 
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
@@ -588,6 +637,30 @@ void ViewerApp::RunImageLoadWorker() {
             m_ctx.failedImageLoadSequence = sequence;
         }
     }
+}
+
+static UINT ReadImageOrientation(IWICBitmapFrameDecode* frame, const GUID& container, const wchar_t* path) {
+    // Read the primary IFD, never the thumbnail's orientation.
+    if (container == GUID_ContainerFormatJpeg || container == GUID_ContainerFormatTiff) {
+        const wchar_t* query = container == GUID_ContainerFormatJpeg
+            ? L"/app1/ifd/{ushort=274}" : L"/ifd/{ushort=274}";
+        ComPtr<IWICMetadataQueryReader> reader;
+        wil::unique_prop_variant value;
+        if (SUCCEEDED(frame->GetMetadataQueryReader(&reader)) &&
+            SUCCEEDED(reader->GetMetadataByName(query, &value)) &&
+            value.vt == VT_UI2 && value.uiVal >= 1 && value.uiVal <= 8) {
+            return value.uiVal;
+        }
+    }
+
+    // Other codecs and files without usable EXIF may rely on a Shell handler.
+    ComPtr<IPropertyStore> store;
+    wil::unique_prop_variant value;
+    if (SUCCEEDED(SHGetPropertyStoreFromParsingName(path, nullptr, GPS_DEFAULT, IID_PPV_ARGS(&store))) &&
+        SUCCEEDED(store->GetValue(PKEY_Photo_Orientation, &value)) && value.vt == VT_UI2) {
+        return value.uiVal;
+    }
+    return 1;
 }
 
 AppContext::ImageLoadStatus ViewerApp::DecodeImage(
@@ -608,6 +681,7 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
 
     BY_HANDLE_FILE_INFORMATION info{};
     if (GetFileInformationByHandle(hFile.get(), &info)) {
+        result.originalFile = info;
         auto& a = result.attributes;
         a.dwFileAttributes = info.dwFileAttributes;
         a.ftCreationTime = info.ftCreationTime;
@@ -627,9 +701,16 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
     auto& rawData = result.rawData;
     rawData.allocate(size.LowPart);
 
-    DWORD bytesRead;
-    if (!ReadFile(hFile.get(), rawData.data(), size.LowPart, &bytesRead, NULL) || bytesRead != size.LowPart) {
-        return Status::Failed;
+    // Let newer requests take over between reads, even on slow local drives.
+    constexpr DWORD readChunk = 1024 * 1024;
+    for (DWORD offset = 0; offset < size.LowPart; ) {
+        if (!IsSequenceValid(sequence) || m_ctx.isShuttingDown) return Status::Failed;
+        const DWORD count = std::min(readChunk, size.LowPart - offset);
+        DWORD bytesRead;
+        if (!ReadFile(hFile.get(), rawData.data() + offset, count, &bytesRead, nullptr) || bytesRead != count) {
+            return Status::Failed;
+        }
+        offset += count;
     }
     hFile.reset();
 
@@ -645,68 +726,9 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
         memcmp(rawData.data(), "GIF89a", 6) == 0) && !ValidateGifBudget(rawData)) return Status::Failed;
 
     GUID containerFormat = {};
-    UINT exifOrientation = 1;
-
-    // Fetch EXIF Orientation natively via IPropertyStore
-    ComPtr<IPropertyStore> pStore;
-    if (SUCCEEDED(SHGetPropertyStoreFromParsingName(filePath.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&pStore)))) {
-        wil::unique_prop_variant propValue;
-        if (SUCCEEDED(pStore->GetValue(PKEY_Photo_Orientation, &propValue))) {
-            if (propValue.vt == VT_UI2) {
-                exifOrientation = propValue.uiVal;
-            }
-        }
-    }
-
     ComPtr<IWICImagingFactory> localFactory;
     HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&localFactory));
     if (FAILED(hr) || !IsSequenceValid(sequence)) return Status::Failed;
-
-    if (ext && _wcsicmp(ext, L".qoi") == 0) {
-        qoi_desc desc;
-        void* pixels = qoi_decode(rawData.data(), static_cast<int>(rawData.size()), &desc, 4);
-        if (pixels) {
-            const auto layout = GetPacked32BitLayout(desc.width, desc.height);
-            ComPtr<IWICBitmap> qoiBmp;
-            if (layout.bytes != 0 && SUCCEEDED(localFactory->CreateBitmapFromMemory(
-                desc.width, desc.height, GUID_WICPixelFormat32bppRGBA, layout.stride, layout.bytes,
-                static_cast<BYTE*>(pixels), &qoiBmp))) {
-                ComPtr<IWICBitmapSource> sourceToCache = qoiBmp;
-                bool downscaled = false;
-                float ratio = 1.0f;
-                UINT maxDim = 3840; // Hooking into scaling constant
-
-                // Route directly into existing CPU scaler
-                if (desc.width > maxDim || desc.height > maxDim) {
-                    downscaled = true;
-                    ratio = std::min(static_cast<float>(maxDim) / desc.width, static_cast<float>(maxDim) / desc.height);
-                    UINT newW = static_cast<UINT>(desc.width * ratio);
-                    UINT newH = static_cast<UINT>(desc.height * ratio);
-
-                    ComPtr<IWICBitmapScaler> scaler;
-                    if (SUCCEEDED(localFactory->CreateBitmapScaler(&scaler))) {
-                        if (SUCCEEDED(scaler->Initialize(sourceToCache.Get(), newW, newH, WICBitmapInterpolationModeFant))) {
-                            sourceToCache = scaler;
-                        }
-                    }
-                }
-
-                if (ComPtr<IWICFormatConverter> finalConverter = ConvertToFormat(localFactory.Get(), sourceToCache.Get())) {
-                    result.converter = std::move(finalConverter);
-                    result.width = desc.width;
-                    result.height = desc.height;
-                    result.bitsPerPixel = desc.channels * 8;
-                    result.downscaled = downscaled;
-                    result.downscaleRatio = ratio;
-
-                    free(pixels); // Clean up QOI memory
-                    return Status::Ready;
-                }
-            }
-            free(pixels);
-        }
-        return Status::Failed;
-    }
 
     if (ext && _wcsicmp(ext, L".hdr") == 0) {
         int hdrW = 0;
@@ -816,15 +838,8 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
                 static_cast<float>(maxDim) / static_cast<float>(hdrH)
             );
 
-            UINT newW = static_cast<UINT>(hdrW * ratio);
-            UINT newH = static_cast<UINT>(hdrH * ratio);
-
-            ComPtr<IWICBitmapScaler> scaler;
-            if (SUCCEEDED(localFactory->CreateBitmapScaler(&scaler))) {
-                if (SUCCEEDED(scaler->Initialize(sourceToCache.Get(), newW, newH, WICBitmapInterpolationModeFant))) {
-                    sourceToCache = scaler;
-                }
-            }
+            if (!ScalePreview(localFactory.Get(), sourceToCache, PreviewDimension(hdrW, ratio),
+                PreviewDimension(hdrH, ratio))) return Status::Failed;
         }
 
         if (ComPtr<IWICFormatConverter> finalConverter = ConvertToFormat(localFactory.Get(), sourceToCache.Get())) {
@@ -841,68 +856,55 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
         return Status::Failed;
     }
 
-    // Decode only an explicitly selected custom format with matching content.
-    auto RunStbFallback = [&]() {
-        if (!IsSequenceValid(sequence)) return Status::Failed;
-        int w = 0, h = 0, comp = 0;
-
-        const auto info = StbInfoForExtension(rawData.data(), static_cast<int>(rawData.size()), ext);
-        if (info.type == STBI_type_unsupported || info.is_hdr ||
-            GetPacked32BitLayout(static_cast<UINT>(info.x), static_cast<UINT>(info.y)).bytes == 0) {
-            return Status::Failed;
+    const bool qoi = ext && _wcsicmp(ext, L".qoi") == 0;
+    if (qoi || StbTypeForExtension(ext) != STBI_type_unsupported) {
+        UINT width, height, bitsPerPixel;
+        UINT channels = 4;
+        DecodedPixels pixels(nullptr, qoi ? std::free : stbi_image_free);
+        if (qoi) {
+            qoi_desc desc{};
+            pixels.reset(static_cast<BYTE*>(qoi_decode(rawData.data(), static_cast<int>(rawData.size()), &desc, 4)));
+            if (!pixels) return Status::Failed;
+            width = desc.width;
+            height = desc.height;
+            bitsPerPixel = desc.channels * 8;
         }
-        w = info.x;
-        h = info.y;
-        comp = info.comp;
+        else {
+            // Decode only an explicitly selected custom format with matching content.
+            if (!IsSequenceValid(sequence)) return Status::Failed;
+            const auto info = StbInfoForExtension(rawData.data(), static_cast<int>(rawData.size()), ext);
+            if (info.type == STBI_type_unsupported || info.is_hdr ||
+                !GetPacked32BitLayout(info.x, info.y).bytes || !IsSequenceValid(sequence)) return Status::Failed;
 
-        if (!IsSequenceValid(sequence)) return Status::Failed;
-        unsigned char* pixels = stbi_load_from_memory(rawData.data(), static_cast<int>(rawData.size()), &w, &h, &comp, 4);
-        if (!pixels) {
-            return Status::Failed;
-        }
-
-        const auto layout = GetPacked32BitLayout(static_cast<UINT>(w), static_cast<UINT>(h));
-        ComPtr<IWICBitmap> bmp;
-        if (layout.bytes != 0 && SUCCEEDED(localFactory->CreateBitmapFromMemory(
-            static_cast<UINT>(w), static_cast<UINT>(h), GUID_WICPixelFormat32bppRGBA,
-            layout.stride, layout.bytes, pixels, &bmp))) {
-            ComPtr<IWICBitmapSource> sourceToCache = bmp;
-            bool downscaled = false;
-            float ratio = 1.0f;
-            UINT maxDim = 3840;
-
-            if ((UINT)w > maxDim || (UINT)h > maxDim) {
-                downscaled = true;
-                ratio = std::min((float)maxDim / w, (float)maxDim / h);
-                UINT newW = (UINT)(w * ratio);
-                UINT newH = (UINT)(h * ratio);
-
-                ComPtr<IWICBitmapScaler> scaler;
-                if (SUCCEEDED(localFactory->CreateBitmapScaler(&scaler)) &&
-                    SUCCEEDED(scaler->Initialize(sourceToCache.Get(), newW, newH, WICBitmapInterpolationModeFant))) {
-                    sourceToCache = scaler;
-                }
-            }
-
-            if (ComPtr<IWICFormatConverter> finalConverter = ConvertToFormat(localFactory.Get(), sourceToCache.Get())) {
-                result.converter = std::move(finalConverter);
-                result.width = (UINT)w;
-                result.height = (UINT)h;
-                result.bitsPerPixel = comp * 8;
-                result.downscaled = downscaled;
-                result.downscaleRatio = ratio;
-
-                stbi_image_free(pixels);
-                return Status::Ready;
-            }
+            int w, h, comp;
+            if (info.comp == 3) channels = 3;
+            pixels.reset(stbi_load_from_memory(rawData.data(), static_cast<int>(rawData.size()), &w, &h, &comp, channels));
+            if (!pixels) return Status::Failed;
+            width = w;
+            height = h;
+            bitsPerPixel = comp * 8;
         }
 
-        stbi_image_free(pixels);
-        return Status::Failed;
-    };
+        rawData.clear();
+        if (!GetPacked32BitLayout(width, height).bytes || !IsSequenceValid(sequence)) return Status::Failed;
+        ComPtr<IWICBitmapSource> source = Microsoft::WRL::Make<DecodedBitmapSource>(
+            std::move(pixels), width, height, channels);
+        if (!source) return Status::Failed;
 
-    if (StbTypeForExtension(ext) != STBI_type_unsupported) {
-        return RunStbFallback();
+        constexpr UINT maxDim = 3840;
+        if (width > maxDim || height > maxDim) {
+            result.downscaled = true;
+            result.downscaleRatio = std::min(float(maxDim) / width, float(maxDim) / height);
+            if (!ScalePreview(localFactory.Get(), source, PreviewDimension(width, result.downscaleRatio),
+                PreviewDimension(height, result.downscaleRatio))) return Status::Failed;
+        }
+
+        result.converter = ConvertToFormat(localFactory.Get(), source.Get());
+        if (!result.converter) return Status::Failed;
+        result.width = width;
+        result.height = height;
+        result.bitsPerPixel = bitsPerPixel;
+        return Status::Ready;
     }
 
     ComPtr<IStream> stream;
@@ -962,17 +964,11 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
                         // Prevent memory spikes for massive previews
                         if (previewW > maxDim || previewH > maxDim) {
                             float prevRatio = std::min(static_cast<float>(maxDim) / previewW, static_cast<float>(maxDim) / previewH);
-                            UINT newW = static_cast<UINT>(previewW * prevRatio);
-                            UINT newH = static_cast<UINT>(previewH * prevRatio);
-
-                            ComPtr<IWICBitmapScaler> scaler;
-                            if (SUCCEEDED(localFactory->CreateBitmapScaler(&scaler))) {
-                                if (SUCCEEDED(scaler->Initialize(preview.Get(), newW, newH, WICBitmapInterpolationModeFant))) {
-                                    sourceToCache = scaler;
-                                    downscaled = true;
-                                    ratio = std::min(static_cast<float>(newW) / frameWidth, static_cast<float>(newH) / frameHeight);
-                                }
-                            }
+                            const UINT newW = PreviewDimension(previewW, prevRatio);
+                            const UINT newH = PreviewDimension(previewH, prevRatio);
+                            if (!ScalePreview(localFactory.Get(), sourceToCache, newW, newH)) return Status::Failed;
+                            downscaled = true;
+                            ratio = std::min(static_cast<float>(newW) / frameWidth, static_cast<float>(newH) / frameHeight);
                         }
                     }
                 }
@@ -982,8 +978,8 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
             if (!loadedPreview && (frameWidth > maxDim || frameHeight > maxDim)) {
                 downscaled = true;
                 ratio = std::min(static_cast<float>(maxDim) / frameWidth, static_cast<float>(maxDim) / frameHeight);
-                UINT newW = static_cast<UINT>(frameWidth * ratio);
-                UINT newH = static_cast<UINT>(frameHeight * ratio);
+                const UINT newW = PreviewDimension(frameWidth, ratio);
+                const UINT newH = PreviewDimension(frameHeight, ratio);
                 ComPtr<IWICBitmapSourceTransform> sourceTransform;
 
                 // Native codec rapid downscaling
@@ -991,7 +987,7 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
                     UINT actualWidth = newW, actualHeight = newH;
                     if (SUCCEEDED(sourceTransform->GetClosestSize(&actualWidth, &actualHeight))) {
                         // Only proceed if codec smaller than original
-                        if (actualWidth < frameWidth && actualHeight < frameHeight) {
+                        if (actualWidth && actualHeight && actualWidth < frameWidth && actualHeight < frameHeight) {
                             WICPixelFormatGUID closestFormat = GUID_WICPixelFormat32bppPBGRA;
                             if (SUCCEEDED(sourceTransform->GetClosestPixelFormat(&closestFormat))) {
                                 ComPtr<IWICBitmap> fastBitmap;
@@ -1019,13 +1015,7 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
 
                 // Fallback to CPU scaler
                 if (!nativeScaled) {
-                    ComPtr<IWICBitmapScaler> scaler;
-                    if (SUCCEEDED(localFactory->CreateBitmapScaler(&scaler))) {
-                        // Scale directly from raw frame before conversion
-                        if (SUCCEEDED(scaler->Initialize(frame.Get(), newW, newH, WICBitmapInterpolationModeFant))) {
-                            sourceToCache = scaler;
-                        }
-                    }
+                    if (!ScalePreview(localFactory.Get(), sourceToCache, newW, newH)) return Status::Failed;
                 }
             }
 
@@ -1043,14 +1033,20 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
                 UINT width = 0, height = 0;
                 // Native scaling already decoded its pixels. Keep that path and its
                 // memory usage, including previews larger than the raster cache limit.
-                if (!nativeScaled && SUCCEEDED(displaySource->GetSize(&width, &height)) &&
-                    GetPacked32BitLayout(width, height).bytes != 0) {
+                if (!nativeScaled) {
+                    // Never pass a lazy decoder to the renderer if we cannot cache it here.
+                    if (FAILED(displaySource->GetSize(&width, &height)) ||
+                        !GetPacked32BitLayout(width, height).bytes) return Status::Failed;
                     if (!IsSequenceValid(sequence)) return Status::Failed;
                     ComPtr<IWICBitmap> cached;
                     if (FAILED(localFactory->CreateBitmapFromSource(displaySource.Get(), WICBitmapCacheOnLoad, &cached))) {
                         return Status::Failed;
                     }
                     displaySource = std::move(cached);
+                    // Only a full-resolution pixel cache can stand alone. Previews
+                    // still need the original bytes for detail and export.
+                    if (!downscaled && !loadedPreview && width == frameWidth && height == frameHeight)
+                        stream.Reset();
                 }
                 result.converter = std::move(displaySource);
                 result.stream = stream;
@@ -1058,7 +1054,7 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
                 result.height = frameHeight;
                 result.bitsPerPixel = bitsPerPixel;
                 result.containerFormat = containerFormat;
-                result.orientation = exifOrientation;
+                result.orientation = ReadImageOrientation(frame.Get(), containerFormat, filePath.c_str());
                 result.downscaled = downscaled;
                 result.downscaleRatio = ratio;
 
@@ -1134,13 +1130,13 @@ AppContext::ImageLoadStatus ViewerApp::DecodeImage(
     result.height = canvasHeight;
     result.bitsPerPixel = bitsPerPixel;
     result.containerFormat = containerFormat;
-    result.orientation = exifOrientation;
     return Status::Ready;
 }
 
 // Sort settings are captured on the UI thread before this worker starts.
 std::vector<std::wstring> ViewerApp::ScanDirectory(const std::wstring& directoryPath,
-    int scanId, SortCriteria criteria, bool ascending) {
+    int scanId, SortCriteria criteria, bool ascending, std::wstring* sharedPrefix) {
+    if (sharedPrefix) sharedPrefix->clear();
     struct FileInfo {
         std::wstring path;
         ULONGLONG sortKey = 0;
@@ -1150,6 +1146,11 @@ std::vector<std::wstring> ViewerApp::ScanDirectory(const std::wstring& directory
     foundFiles.reserve(100);
     std::wstring prefix = directoryPath;
     if (!prefix.empty() && prefix.back() != L'\\' && prefix.back() != L'/') prefix += L'\\';
+    // Keep ordinary lists unchanged. Switch once repeated prefixes cost 4 MiB.
+    constexpr size_t prefixBudget = 4 * 1024 * 1024;
+    const size_t fullPathLimit = sharedPrefix && !prefix.empty()
+        ? prefixBudget / sizeof(wchar_t) / prefix.size() : SIZE_MAX;
+    size_t nameOffset = prefix.size();
     WIN32_FIND_DATAW data{};
     wil::unique_hfind search(FindFirstFileExW((prefix + L"*").c_str(),
         FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0));
@@ -1167,23 +1168,40 @@ std::vector<std::wstring> ViewerApp::ScanDirectory(const std::wstring& directory
         else if (criteria == SortCriteria::ByFileSize) {
             key = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
         }
-        foundFiles.push_back({ prefix + data.cFileName, key });
+        if (foundFiles.size() == fullPathLimit) {
+            for (auto& file : foundFiles) {
+                if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return {};
+                // Rebuild the string so the old prefix capacity is released.
+                file.path = file.path.substr(nameOffset);
+            }
+            nameOffset = 0;
+        }
+        foundFiles.push_back({ nameOffset ? prefix + data.cFileName : std::wstring(data.cFileName), key });
     } while (FindNextFileW(search.get(), &data));
 
     if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return {};
-    std::ranges::sort(foundFiles, [criteria, ascending](const FileInfo& a, const FileInfo& b) {
-        int cmp = 0;
-        if (criteria != SortCriteria::ByName) {
-            cmp = (a.sortKey > b.sortKey) - (a.sortKey < b.sortKey);
-        }
-        // Natural names also give files with equal dates/sizes a consistent order.
-        if (cmp == 0) cmp = StrCmpLogicalW(a.path.c_str(), b.path.c_str());
-        return ascending ? cmp < 0 : cmp > 0;
-    });
+    // Abort the sequential sort without changing its ordering mid-comparison.
+    struct Cancelled {};
+    unsigned comparisons = 0;
+    try {
+        std::ranges::sort(foundFiles, [&](const FileInfo& a, const FileInfo& b) {
+            if (++comparisons % 256 == 0 &&
+                (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown)) throw Cancelled{};
+            int cmp = 0;
+            if (criteria != SortCriteria::ByName) {
+                cmp = (a.sortKey > b.sortKey) - (a.sortKey < b.sortKey);
+            }
+            // Natural names also give files with equal dates/sizes a consistent order.
+            if (cmp == 0) cmp = StrCmpLogicalW(a.path.c_str() + nameOffset, b.path.c_str() + nameOffset);
+            return ascending ? cmp < 0 : cmp > 0;
+        });
+    } catch (const Cancelled&) { return {}; }
 
+    if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return {};
     std::vector<std::wstring> result;
     result.reserve(foundFiles.size());
     for (auto& info : foundFiles) result.push_back(std::move(info.path));
+    if (!nameOffset && sharedPrefix) *sharedPrefix = std::move(prefix);
     return result;
 }
 
@@ -1202,18 +1220,40 @@ void ViewerApp::StartDirectoryScan() {
         if (!m_ctx.isShuttingDown) PostMessageW(m_ctx.hWnd, WM_APP_DIR_READY, 1, scanId);
     };
     try {
-        m_ctx.RunBackgroundTask([this, directory = m_ctx.currentDirectory, scanId,
-            criteria = m_ctx.currentSortCriteria, ascending = m_ctx.isSortAscending]() {
-            auto files = ScanDirectory(directory, scanId, criteria, ascending);
-            std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
-            if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return;
-            m_ctx.stagedImageFiles = std::move(files);
-            m_ctx.stagedDirectoryScanId = scanId;
-            if (!PostMessage(m_ctx.hWnd, WM_APP_DIR_READY, 0, static_cast<LPARAM>(scanId))) {
-                m_ctx.directoryScanPending = false;
+        m_ctx.pendingDirectoryScan = AppContext::DirectoryRequest{
+            m_ctx.currentDirectory, scanId, m_ctx.currentSortCriteria, m_ctx.isSortAscending };
+    } catch (...) { failed(E_OUTOFMEMORY); return; }
+    if (m_ctx.directoryWorkerActive) return;
+    m_ctx.directoryWorkerActive = true;
+    m_ctx.RunBackgroundTask([this] {
+        std::unique_lock guard(m_ctx.wicMutex);
+        while (m_ctx.pendingDirectoryScan && !m_ctx.isShuttingDown) {
+            auto request = std::move(*m_ctx.pendingDirectoryScan);
+            m_ctx.pendingDirectoryScan.reset();
+            guard.unlock();
+            std::vector<std::wstring> files;
+            std::wstring sharedPrefix;
+            bool error = false;
+            try {
+                files = ScanDirectory(request.directory, request.id, request.criteria, request.ascending, &sharedPrefix);
+            } catch (...) { error = true; }
+            guard.lock();
+            if (m_ctx.directoryScanId != request.id || m_ctx.isShuttingDown) continue;
+            if (!error) {
+                m_ctx.stagedImageFiles = std::move(files);
+                m_ctx.stagedFilePrefix = std::move(sharedPrefix);
+                m_ctx.stagedDirectoryScanId = request.id;
             }
-        }, failed);
-    } catch (...) { failed(E_OUTOFMEMORY); }
+            if (!PostMessageW(m_ctx.hWnd, WM_APP_DIR_READY, error, request.id) || error)
+                m_ctx.directoryScanPending = false;
+        }
+        m_ctx.directoryWorkerActive = false;
+    }, [this, failed](HRESULT hr) noexcept {
+        std::lock_guard guard(m_ctx.wicMutex);
+        m_ctx.directoryWorkerActive = false;
+        m_ctx.pendingDirectoryScan.reset();
+        failed(hr);
+    });
 }
 
 void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
@@ -1278,14 +1318,6 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
     else if (!result.frames.empty()) {
         const auto canvas = GetPacked32BitLayout(result.width, result.height);
         if (canvas.bytes == 0) {
-            FinalizeImageLoad(false, -1);
-            return;
-        }
-        try {
-            m_ctx.animationCanvas.assign(canvas.bytes, 0);
-        } catch (const std::bad_alloc&) {
-            std::vector<BYTE>().swap(m_ctx.animationCanvas);
-            std::vector<BYTE>().swap(m_ctx.animationCanvasPrev);
             FinalizeImageLoad(false, -1);
             return;
         }
@@ -1369,6 +1401,10 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
     }
     m_ctx.startAtEnd = false;
 
+    {
+        std::lock_guard lock(m_ctx.ioState->mutex);
+        m_ctx.ioState->originalFile = result.originalFile;
+    }
     m_ctx.imageAttributes = result.attributes;
     m_ctx.lastWriteTime = result.attributes.ftLastWriteTime;
     m_ctx.imageProperties = {};
@@ -1388,14 +1424,15 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
     }
     else if (m_ctx.pendingNavigationIndex < 0) {
         // Directory is already cached, update currentImageIndex to dragged file
+        const auto* entry = m_ctx.LoadingEntry();
         auto it = std::ranges::find_if(m_ctx.imageFiles,
-            [&](const std::wstring& s) { return _wcsicmp(s.c_str(), m_ctx.loadingFilePath.c_str()) == 0; }
+            [&](const std::wstring& s) { return _wcsicmp(s.c_str(), entry) == 0; }
         );
         if (it != m_ctx.imageFiles.end()) {
             m_ctx.currentImageIndex = static_cast<int>(std::distance(m_ctx.imageFiles.begin(), it));
         }
         else {
-            m_ctx.imageFiles.push_back(m_ctx.loadingFilePath);
+            m_ctx.imageFiles.emplace_back(entry);
             m_ctx.currentImageIndex = static_cast<int>(m_ctx.imageFiles.size() - 1);
         }
     }
@@ -1408,10 +1445,12 @@ void ViewerApp::OnDirReady(int scanId) {
         std::lock_guard<std::recursive_mutex> lock(m_ctx.wicMutex);
         if (m_ctx.directoryScanId != scanId || m_ctx.stagedDirectoryScanId != scanId) return;
         m_ctx.imageFiles = std::move(m_ctx.stagedImageFiles);
+        m_ctx.imageFilePrefix = std::move(m_ctx.stagedFilePrefix);
+        const auto* entry = m_ctx.LoadingEntry();
         m_ctx.stagedDirectoryScanId = -1;
         m_ctx.directoryScanPending = false;
         const auto it = std::ranges::find_if(m_ctx.imageFiles, [&](const std::wstring& path) {
-            return _wcsicmp(path.c_str(), m_ctx.loadingFilePath.c_str()) == 0;
+            return _wcsicmp(path.c_str(), entry) == 0;
         });
         m_ctx.currentImageIndex = it == m_ctx.imageFiles.end() ? -1 :
             static_cast<int>(std::distance(m_ctx.imageFiles.begin(), it));
@@ -1436,12 +1475,13 @@ void ViewerApp::ResetFileImage() {
     m_ctx.animationDecoder = nullptr;
     m_ctx.wicStream = nullptr;
     m_ctx.rawFileData.clear();
-    std::vector<BYTE>().swap(m_ctx.animationCanvas);
+    m_ctx.animationCanvas.Reset();
     std::vector<BYTE>().swap(m_ctx.animationCanvasPrev);
     std::vector<BYTE>().swap(m_ctx.animationScratch);
     std::vector<AppContext::AnimationFrameMetadata>().swap(m_ctx.animationFrameMetadata);
     std::vector<UINT>().swap(m_ctx.animationFrameDelays);
     m_ctx.svgDocument = nullptr;
+    m_ctx.svgCreationAttempted = false;
     m_ctx.svgData.clear();
     m_ctx.isSvg = false;
     m_ctx.isAnimated = false;
@@ -1490,23 +1530,58 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
     const UINT canvasWidth = m_ctx.originalWidth;
     const UINT canvasHeight = m_ctx.originalHeight;
     const auto canvas = GetPacked32BitLayout(canvasWidth, canvasHeight);
-    if (canvas.bytes == 0 || m_ctx.animationCanvas.size() != canvas.bytes) return nullptr;
+    if (!canvas.bytes) return nullptr;
 
-    if (m_ctx.lastCompositedFrame < 0 || targetIndex < static_cast<UINT>(m_ctx.lastCompositedFrame)) {
-        std::fill(m_ctx.animationCanvas.begin(), m_ctx.animationCanvas.end(), 0);
-        m_ctx.lastCompositedFrame = -1;
+    const bool restart = m_ctx.lastCompositedFrame < 0 || targetIndex < static_cast<UINT>(m_ctx.lastCompositedFrame);
+    const UINT startIndex = restart ? 0 : m_ctx.lastCompositedFrame + 1;
+    // A multi-frame seek can yield. Keep the displayed bitmap intact until replay finishes.
+    auto& bitmap = m_ctx.animationCanvas;
+    if (!bitmap || (targetIndex > startIndex && bitmap.Get() == m_ctx.currentAnimatedConverter.Get())) {
+        ComPtr<IWICBitmap> next;
+        const HRESULT hr = restart ?
+            m_ctx.wicFactory->CreateBitmap(canvasWidth, canvasHeight, GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnLoad, &next) :
+            m_ctx.wicFactory->CreateBitmapFromSource(bitmap.Get(), WICBitmapCacheOnLoad, &next);
+        if (FAILED(hr)) return nullptr;
+        bitmap = std::move(next);
     }
 
     // Yield between batches during backward seeks. Never replay an entire
     // animation in one UI callback. A single WIC decode is not preemptible.
     constexpr UINT maxFramesPerBatch = 4;
     constexpr UINT scratchBudget = 128 * 1024;
-    const UINT startIndex = m_ctx.lastCompositedFrame + 1;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
     auto fail = [&]() -> ComPtr<IWICBitmapSource> {
         // Disposal or blending may already have changed the canvas.
         m_ctx.lastCompositedFrame = -1;
         return nullptr;
+    };
+    ComPtr<IWICBitmapLock> lock;
+    UINT pitch = 0, bytes = 0;
+    BYTE* pixels = nullptr;
+    if (FAILED(bitmap->Lock(nullptr, WICBitmapLockRead | WICBitmapLockWrite, &lock)) ||
+        FAILED(lock->GetStride(&pitch)) || pitch != canvas.stride ||
+        FAILED(lock->GetDataPointer(&bytes, &pixels)) || bytes < canvas.bytes) return fail();
+    if (restart) memset(pixels, 0, canvas.bytes);
+
+    // GIF frame bounds are validated against the canvas at load time.
+    auto transferPrevious = [&](const AppContext::AnimationFrameMetadata& frame, bool save) {
+        const UINT rowBytes = frame.width * 4;
+        const size_t size = static_cast<size_t>(rowBytes) * frame.height;
+        auto& previous = m_ctx.animationCanvasPrev;
+        if (save) {
+            // Discard the old backup before growing, without vector growth beyond the rectangle.
+            if (size > previous.capacity()) std::vector<BYTE>().swap(previous);
+            previous.resize(size);
+        }
+        else if (previous.size() != size) return false;
+        for (UINT y = 0; y < frame.height; ++y) {
+            BYTE* row = pixels + (frame.top + y) * pitch + frame.left * 4;
+            BYTE* stored = previous.data() + y * rowBytes;
+            if (save) memcpy(stored, row, rowBytes);
+            else memcpy(row, stored, rowBytes);
+        }
+        return true;
     };
     try {
         for (UINT i = startIndex; i <= targetIndex; ++i) {
@@ -1516,20 +1591,17 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
                     const UINT rows = std::min(prevMeta.height, canvasHeight - prevMeta.top);
                     const UINT rowBytes = std::min(prevMeta.width, canvasWidth - prevMeta.left) * 4;
                     for (UINT y = 0; y < rows; ++y) {
-                        BYTE* dest = m_ctx.animationCanvas.data() + (prevMeta.top + y) * canvas.stride + prevMeta.left * 4;
+                        BYTE* dest = pixels + (prevMeta.top + y) * pitch + prevMeta.left * 4;
                         memset(dest, 0, rowBytes);
                     }
                 }
-                else if (prevMeta.disposal == 3) {
-                    if (m_ctx.animationCanvasPrev.size() != canvas.bytes) return fail();
-                    memcpy(m_ctx.animationCanvas.data(), m_ctx.animationCanvasPrev.data(), canvas.bytes);
-                }
+                else if (prevMeta.disposal == 3 && !transferPrevious(prevMeta, false)) return fail();
             }
 
             const auto& meta = m_ctx.animationFrameMetadata[i];
-            if (meta.disposal == 3) {
-                m_ctx.animationCanvasPrev = m_ctx.animationCanvas;
-            }
+            // Looping clears the canvas, so the last frame is never restored.
+            if (meta.disposal == 3 && i + 1 < m_ctx.animationFrameMetadata.size())
+                transferPrevious(meta, true);
 
             if (meta.left < canvasWidth && meta.top < canvasHeight) {
                 ComPtr<IWICBitmapFrameDecode> frame;
@@ -1549,7 +1621,7 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
                     const WICRect rect = { 0, static_cast<INT>(top), static_cast<INT>(columns), static_cast<INT>(count) };
                     if (FAILED(converter->CopyPixels(&rect, stride, stride * count, m_ctx.animationScratch.data()))) return fail();
                     for (UINT y = 0; y < count; ++y) {
-                        BYTE* dest = m_ctx.animationCanvas.data() + (meta.top + top + y) * canvas.stride + meta.left * 4;
+                        BYTE* dest = pixels + (meta.top + top + y) * pitch + meta.left * 4;
                         const BYTE* src = m_ctx.animationScratch.data() + y * stride;
                         for (UINT x = 0; x < stride; x += 4) {
                             const BYTE alpha = src[x + 3];
@@ -1578,12 +1650,23 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
         return fail();
     }
 
-    // Preserve the displayed snapshot while a later seek updates the canvas.
-    ComPtr<IWICBitmap> finalBmp;
-    if (SUCCEEDED(m_ctx.wicFactory->CreateBitmapFromMemory(
-        canvasWidth, canvasHeight, GUID_WICPixelFormat32bppPBGRA, canvas.stride, canvas.bytes,
-        m_ctx.animationCanvas.data(), &finalBmp))) {
-        return finalBmp;
+    // A seek can change any pixel. Ordinary playback changes only the disposed
+    // rectangle and the incoming frame. Render recreates the bitmap if upload fails.
+    if (m_ctx.animationD2DBitmap) {
+        D2D1_RECT_U dirty{0, 0, canvasWidth, canvasHeight};
+        if (!restart && !wasPending && startIndex == targetIndex) {
+            const auto& frame = m_ctx.animationFrameMetadata[targetIndex];
+            dirty = {frame.left, frame.top, frame.left + frame.width, frame.top + frame.height};
+            const auto& prev = m_ctx.animationFrameMetadata[targetIndex - 1];
+            if (prev.disposal == 2 || prev.disposal == 3) {
+                dirty.left = std::min(dirty.left, prev.left);
+                dirty.top = std::min(dirty.top, prev.top);
+                dirty.right = std::max(dirty.right, prev.left + prev.width);
+                dirty.bottom = std::max(dirty.bottom, prev.top + prev.height);
+            }
+        }
+        if (FAILED(m_ctx.animationD2DBitmap->CopyFromMemory(&dirty,
+            pixels + dirty.top * pitch + dirty.left * 4, pitch))) m_ctx.animationD2DBitmap.Reset();
     }
-    return fail();
+    return bitmap;
 }

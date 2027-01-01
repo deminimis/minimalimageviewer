@@ -1,4 +1,5 @@
 #include "../src/viewer.h"
+#include "../src/preview_scale.h"
 #include <filesystem>
 #include <cstdio>
 #include <cstdlib>
@@ -22,15 +23,62 @@ static ImageIoResult Wait(ViewerApp& app, int kind) {
     }
 }
 int wmain() {
-    Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM");
+    Check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "COM");
     wil::unique_couninitialize_call cleanup;
     ViewerApp app;
     auto& ctx = app.GetContext();
     ctx.hWnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
         HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
     Check(ctx.hWnd != nullptr, "message window");
+    // A waiting STA must be able to finish an export without pumping COM calls.
+    std::atomic<bool> releasedInMta = false;
+    auto onRelease = [&](int*) {
+        APTTYPE apartment{};
+        APTTYPEQUALIFIER qualifier{};
+        releasedInMta = SUCCEEDED(CoGetApartmentType(&apartment, &qualifier)) && apartment == APTTYPE_MTA;
+    };
+    int token = 0;
+    Check(ctx.RunIoTask(2, [owner = std::unique_ptr<int, decltype(onRelease)>(&token, onRelease)] {
+        return ImageIoResult{};
+    }), "submit apartment lifetime check");
+    Wait(app, 2);
+    Check(releasedInMta, "worker releases captures in MTA before publication");
     Check(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(&ctx.wicFactory))), "WIC");
+    for (bool portrait : {false, true}) {
+        const UINT w = portrait ? 10 : 100000, h = portrait ? 100000 : 10;
+        ComPtr<IWICBitmap> input;
+        Check(SUCCEEDED(ctx.wicFactory->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapCacheOnLoad, &input)), "extreme bitmap");
+        ComPtr<IWICBitmapSource> preview = input;
+        Check(!ScalePreview(ctx.wicFactory.Get(), preview, 0, 1) && preview.Get() == input.Get(),
+            "failed scaling preserves source");
+        constexpr float ratio = 3840.0f / 100000;
+        Check(ScalePreview(ctx.wicFactory.Get(), preview, PreviewDimension(w, ratio),
+            PreviewDimension(h, ratio)), "extreme preview");
+        UINT width = 0, height = 0;
+        Check(SUCCEEDED(preview->GetSize(&width, &height)) && width == (portrait ? 1u : 3840u)
+            && height == (portrait ? 3840u : 1u), "one-pixel preview edge");
+        BYTE row[3840 * 4];
+        Check(SUCCEEDED(preview->CopyPixels(nullptr, width * 4, sizeof(row), row)), "preview pixels");
+    }
+    {
+        BYTE straight[] = { 255, 0, 0, 128 };
+        ComPtr<IWICBitmap> input;
+        Check(SUCCEEDED(ctx.wicFactory->CreateBitmapFromMemory(1, 1, GUID_WICPixelFormat32bppBGRA,
+            4, sizeof(straight), straight, &input)), "straight alpha source");
+        ctx.wicConverterOriginal = input;
+        app.ApplyEffectsToView();
+        WICPixelFormatGUID format{};
+        BYTE pixel[4]{};
+        Check(ctx.wicConverter && SUCCEEDED(ctx.wicConverter->GetPixelFormat(&format)) &&
+            format == GUID_WICPixelFormat32bppPBGRA &&
+            SUCCEEDED(ctx.wicConverter->CopyPixels(nullptr, 4, sizeof(pixel), pixel)) &&
+            pixel[0] == 128 && pixel[1] == 0 && pixel[2] == 0 && pixel[3] == 128,
+            "straight alpha still requires premultiplication");
+        ctx.wicConverter.Reset();
+        ctx.wicConverterOriginal.Reset();
+    }
     BYTE pixels[] = { 1,0,0,255, 2,0,0,255, 3,0,0,255, 4,0,0,255, 5,0,0,255, 6,0,0,255 };
     ComPtr<IWICBitmap> bitmap;
     Check(SUCCEEDED(ctx.wicFactory->CreateBitmapFromMemory(3, 2, GUID_WICPixelFormat32bppPBGRA,
@@ -89,6 +137,23 @@ int wmain() {
     Check(SUCCEEDED(Wait(app, 2).hr), "crop success");
     verify(L"crop.png", 2, 2, {2,3,5,6});
 
+    // Closing detaches the window before the UI can process the completion.
+    Check(app.StartExport(snapshot, (folder / L"close.png").wstring(), GUID_ContainerFormatPng, true), "close during export");
+    { std::lock_guard lock(ctx.ioState->mutex); ctx.ioState->window = nullptr; }
+    Check(SUCCEEDED(ctx.FinishPendingExport()), "close waits for output");
+    verify(L"close.png", 2, 2, {2,3,5,6});
+
+    wil::unique_handle release(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    Check(ctx.RunIoTask(2, [handle = release.get()] {
+        WaitForSingleObject(handle, 10000);
+        ImageIoResult result; result.hr = E_ACCESSDENIED;
+        return result;
+    }), "queue delayed export failure");
+    { std::lock_guard lock(ctx.ioState->mutex); ctx.ioState->window = nullptr; }
+    SetEvent(release.get());
+    Check(ctx.FinishPendingExport() == E_ACCESSDENIED, "detached export reports failure");
+    Check(ctx.FinishPendingExport() == S_OK, "export completion consumed once");
+
     // Invalid encoders leave existing output untouched.
     Check(app.StartExport(snapshot, (folder / L"crop.png").wstring(), GUID_NULL, false), "failed export start");
     Check(FAILED(Wait(app, 2).hr), "invalid encoder must fail");
@@ -122,6 +187,10 @@ int wmain() {
     Check(app.StartExport(snapshot, (folder / L"full.png").wstring(), GUID_ContainerFormatPng, false), "uncropped export");
     Check(SUCCEEDED(Wait(app, 2).hr), "full export success");
     verify(L"full.png", 2, 2, {2,3,5,6});
+    wil::unique_hfile original(CreateFileW(ctx.imageFiles.front().c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+    Check(original && GetFileInformationByHandle(original.get(), &ctx.ioState->originalFile), "original version");
+    original.reset();
     ctx.rotationAngle = 90;
     app.SaveImage();
     const auto saveDeadline = GetTickCount64() + 15000;
