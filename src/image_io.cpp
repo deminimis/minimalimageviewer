@@ -487,7 +487,7 @@ static bool IsImageFile(const wchar_t* filePath) {
         L"*.tga;*.psd;*.ppm;*.pgm;*.pnm") == TRUE;
 }
 
-bool ViewerApp::ReadPlaylist(const std::wstring& path) {
+static bool ReadPlaylistFiles(const std::wstring& path, std::vector<std::wstring>& files) {
     wil::unique_file input(_wfsopen(path.c_str(), L"rt, ccs=UTF-8", _SH_DENYWR));
     if (!input) return false;
     wchar_t folder[MAX_PATH];
@@ -497,7 +497,13 @@ bool ViewerApp::ReadPlaylist(const std::wstring& path) {
     while (fgetws(line, ARRAYSIZE(line), input.get())) {
         std::wstring_view entry(line);
         const auto first = entry.find_first_not_of(L" \t\r\n");
-        if (first == entry.npos || entry[first] == L'#') continue;
+        if (first != entry.npos && entry[first] == L'#') {
+            // A comment can span multiple buffer reads.
+            while (!wcschr(line, L'\n') && fgetws(line, ARRAYSIZE(line), input.get())) {}
+            continue;
+        }
+        if (first == entry.npos) continue;
+        if (entry.size() == ARRAYSIZE(line) - 1 && entry.back() != L'\n') return false;
         entry = entry.substr(first, entry.find_last_not_of(L" \t\r\n") - first + 1);
         if (entry.size() >= 2 && entry.front() == L'"' && entry.back() == L'"')
             entry = entry.substr(1, entry.size() - 2);
@@ -507,9 +513,13 @@ bool ViewerApp::ReadPlaylist(const std::wstring& path) {
         if (!PathCombineW(absolute, folder, entry.data()) || !IsImageFile(absolute)) return false;
         const DWORD attributes = GetFileAttributesW(absolute);
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
-        m_ctx.imageFiles.emplace_back(absolute);
+        files.emplace_back(absolute);
     }
-    return feof(input.get()) && !ferror(input.get()) && !m_ctx.imageFiles.empty();
+    return feof(input.get()) && !ferror(input.get()) && !files.empty();
+}
+
+bool ViewerApp::ReadPlaylist(const std::wstring& path) {
+    return ReadPlaylistFiles(path, m_ctx.imageFiles);
 }
 
 bool ViewerApp::IsSequenceValid(int seqId) {

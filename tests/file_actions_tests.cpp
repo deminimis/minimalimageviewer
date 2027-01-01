@@ -66,7 +66,12 @@ static bool aborted = false;
 static bool canRecycle = true;
 static bool recycledItem = true;
 
-static int WINAPI Report(HWND, LPCWSTR, LPCWSTR, UINT) { ++reports; return IDYES; }
+static AppContext* navigateDuringPrompt = nullptr;
+static int WINAPI Report(HWND, LPCWSTR, LPCWSTR, UINT) {
+    ++reports;
+    if (navigateDuringPrompt) navigateDuringPrompt->currentImageIndex = 1;
+    return IDYES;
+}
 static HGLOBAL WINAPI Allocate(UINT flags, SIZE_T bytes) {
     HGLOBAL memory = GlobalAlloc(flags, bytes);
     if (memory) ++allocations;
@@ -253,6 +258,20 @@ int wmain() {
     { wil::unique_hfile file(CreateFileW(fixture.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)); Check(static_cast<bool>(file), "delete fixture"); }
     {
+        const auto list = fixture.wstring() + L".txt";
+        {
+            wil::unique_file output(_wfsopen(list.c_str(), L"wt, ccs=UTF-8", _SH_DENYWR));
+            Check(bool(output), "create playlist");
+            const auto filename = fixture.filename().wstring();
+            fwprintf(output.get(), L"#%ls%ls\n%ls\n%ls\n", std::wstring(MAX_PATH + 2, L'x').c_str(),
+                filename.c_str(), filename.c_str(), filename.c_str());
+        }
+        std::vector<std::wstring> files;
+        Check(ReadPlaylistFiles(list, files) && files == std::vector<std::wstring>(2, fixture.wstring()),
+            "long comments ignored and repeated relative paths preserved");
+        std::filesystem::remove(list);
+    }
+    {
         ViewerApp viewer;
         auto& state = viewer.GetContext();
         state.hWnd = ctx.hWnd;
@@ -277,7 +296,28 @@ int wmain() {
             state.ImagePath(0) == target.wstring() && state.loadingFilePath == target.wstring() &&
             state.imageTitleDetails == target.wstring() + L" 10x10" && state.loadSequenceId == rename.sequence &&
             !state.pendingImageLoad, "rename keeps current image and updates compact listing and title");
-        Check(MoveFileW(target.c_str(), fixture.c_str()), "restore delete fixture");
+        state.playlistActive = true;
+        state.currentDirectory = fixture.parent_path().wstring();
+        state.imageFilePrefix.clear();
+        state.imageFiles = { target.wstring(), L"other.bmp", target.wstring() };
+        state.currentImageIndex = 2;
+        RenameDialog restore{ viewer, state.loadSequenceId, target.wstring(), stem, L".bmp" };
+        Check(RenameFile(restore, rename.stem) == ERROR_SUCCESS && !state.directoryScanPending &&
+            state.imageFiles == std::vector<std::wstring>{ fixture.wstring(), L"other.bmp", fixture.wstring() } &&
+            state.currentImageIndex == 2, "playlist rename preserves order and updates repeats");
+        state.askToDelete = true;
+        navigateDuringPrompt = &state;
+        viewer.DeleteCurrentImage();
+        navigateDuringPrompt = nullptr;
+        Check(operationFlags == 0 && state.imageFiles.size() == 3, "changed selection cancels delete");
+        state.askToDelete = false;
+        state.currentImageIndex = 2;
+        state.imageLoadWorkerActive = true;
+        state.wrapAroundNavigation = false;
+        viewer.DeleteCurrentImage();
+        Check(state.imageFiles == std::vector<std::wstring>{ L"other.bmp" } &&
+            state.loadingFilePath == L"other.bmp", "playlist delete removes repeated paths");
+        operationFlags = 0;
     }
     ctx.askToDelete = false;
     ctx.isLoading = false;

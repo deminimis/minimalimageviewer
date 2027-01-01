@@ -98,13 +98,17 @@ DWORD RenameFile(RenameDialog& dialog, const std::wstring& stem) {
     if (!MoveFileExW(dialog.path.c_str(), path.c_str(), 0)) return GetLastError();
 
     ctx.loadingFilePath = path;
-    ctx.imageFiles[ctx.currentImageIndex] = ctx.LoadingEntry();
+    if (ctx.playlistActive) {
+        for (auto& entry : ctx.imageFiles)
+            if (!_wcsicmp(entry.c_str(), dialog.path.c_str())) entry = path;
+    }
+    else ctx.imageFiles[ctx.currentImageIndex] = ctx.LoadingEntry();
     ctx.imageProperties.filePath = path;
     if (ctx.imageTitleDetails.starts_with(dialog.path))
         ctx.imageTitleDetails.replace(0, dialog.path.size(), path);
     ctx.isOsdCacheValid = false;
     dialog.app.UpdateWindowTitle();
-    dialog.app.StartDirectoryScan();
+    if (!ctx.playlistActive) dialog.app.StartDirectoryScan();
     InvalidateRect(ctx.hWnd, nullptr, FALSE);
     return ERROR_SUCCESS;
 }
@@ -153,15 +157,19 @@ void ViewerApp::RenameCurrentImage() {
     const auto dot = name.find_last_of(L'.');
     const auto split = dot == 0 || dot == std::wstring::npos ? name.size() : dot;
     RenameDialog dialog{ *this, m_ctx.loadSequenceId, path, name.substr(0, split), name.substr(split) };
-    const bool playing = m_ctx.isSlideshowActive;
-    m_ctx.isSlideshowActive = false;
     DialogBoxParamW(m_ctx.hInst, MAKEINTRESOURCEW(IDD_RENAME_IMAGE), m_ctx.hWnd,
         RenameDialogProc, reinterpret_cast<LPARAM>(&dialog));
-    m_ctx.isSlideshowActive = playing;
 }
 
 void ViewerApp::DeleteCurrentImage() {
     if (!CanUseCurrentFile()) return;
+    // Both the confirmation and Shell operation can pump window messages.
+    const int sequence = m_ctx.loadSequenceId;
+    const auto filePath = m_ctx.ImagePath(m_ctx.currentImageIndex);
+    const auto stillCurrent = [&] {
+        return sequence == m_ctx.loadSequenceId && CanUseCurrentFile() &&
+            m_ctx.ImagePath(m_ctx.currentImageIndex) == filePath;
+    };
 
     if (m_ctx.askToDelete) {
         if (MessageBoxW(m_ctx.hWnd, Tr(StrId::ConfirmDelete), Tr(StrId::ConfirmDeleteTitle), MB_YESNO | MB_ICONWARNING) != IDYES) {
@@ -169,7 +177,7 @@ void ViewerApp::DeleteCurrentImage() {
         }
     }
 
-    std::wstring filePath = m_ctx.ImagePath(m_ctx.currentImageIndex);
+    if (!stillCurrent()) return;
 
     ComPtr<IFileOperation> fileOp;
     HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fileOp));
@@ -193,7 +201,16 @@ void ViewerApp::DeleteCurrentImage() {
             L"Recycle Bin Error", MB_OK | MB_ICONERROR);
         return;
     }
-    m_ctx.imageFiles.erase(m_ctx.imageFiles.begin() + m_ctx.currentImageIndex);
+    if (!stillCurrent()) return;
+    if (m_ctx.playlistActive) {
+        const auto matches = [&](const std::wstring& entry) {
+            return !_wcsicmp(entry.c_str(), filePath.c_str());
+        };
+        const auto first = m_ctx.imageFiles.begin();
+        m_ctx.currentImageIndex -= static_cast<int>(std::count_if(first, first + m_ctx.currentImageIndex, matches));
+        std::erase_if(m_ctx.imageFiles, matches);
+    }
+    else m_ctx.imageFiles.erase(m_ctx.imageFiles.begin() + m_ctx.currentImageIndex);
 
     if (m_ctx.imageFiles.empty()) {
         // No replacement load will invalidate outstanding image and folder results.

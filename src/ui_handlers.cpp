@@ -196,14 +196,18 @@ void ViewerApp::UpdateSlideshowTimer() {
         m_ctx.isSlideshowActive = false;
 }
 
-void ViewerApp::NavigateImage(int direction, bool allowWrap) {
-    if (m_ctx.imageFiles.empty() || m_ctx.currentImageIndex == -1) {
-        return;
-    }
+// A failed decode clears the displayed index. Keep the attempted position
+// for navigation without enabling file actions on an undisplayed image.
+static int NavigationOrigin(const AppContext& ctx) {
+    const int index = (ctx.isLoading || ctx.currentImageIndex < 0) && ctx.pendingNavigationIndex >= 0
+        ? ctx.pendingNavigationIndex : ctx.currentImageIndex;
+    return static_cast<size_t>(index) < ctx.imageFiles.size() ? index : -1;
+}
 
+void ViewerApp::NavigateImage(int direction, bool allowWrap) {
+    const int origin = NavigationOrigin(m_ctx);
+    if (origin < 0) return;
     int size = static_cast<int>(m_ctx.imageFiles.size());
-    const int origin = m_ctx.isLoading && m_ctx.pendingNavigationIndex >= 0
-        ? m_ctx.pendingNavigationIndex : m_ctx.currentImageIndex;
     int targetIndex = origin + direction;
     if (targetIndex < 0 || targetIndex >= size) {
         if (!allowWrap) {
@@ -290,10 +294,9 @@ void ViewerApp::HandleCommand(WORD cmd, std::span<const SIZE> customRatios) {
     case IDM_LAST_IMG:
     case IDM_PREV_10_IMG:
     case IDM_NEXT_10_IMG: {
-        if (m_ctx.imageFiles.empty() || m_ctx.currentImageIndex < 0) break;
+        const int origin = NavigationOrigin(m_ctx);
+        if (origin < 0) break;
         const int last = static_cast<int>(m_ctx.imageFiles.size()) - 1;
-        const int origin = m_ctx.isLoading && m_ctx.pendingNavigationIndex >= 0
-            ? m_ctx.pendingNavigationIndex : m_ctx.currentImageIndex;
         int target;
         if (cmd == IDM_FIRST_IMG) target = 0;
         else if (cmd == IDM_LAST_IMG) target = last;
@@ -854,13 +857,13 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         }
         else if (wParam == NAV_DEBOUNCE_TIMER_ID) {
             KillTimer(m_ctx.hWnd, NAV_DEBOUNCE_TIMER_ID);
-            if (m_ctx.pendingNavIndex != -1 && m_ctx.pendingNavIndex < m_ctx.imageFiles.size()) {
+            if (static_cast<size_t>(m_ctx.pendingNavIndex) < m_ctx.imageFiles.size()) {
                 LoadImageAtIndex(m_ctx.pendingNavIndex, m_ctx.startAtEnd);
                 m_ctx.pendingNavIndex = -1;
             }
         }
         else if (wParam == SLIDESHOW_TIMER_ID) {
-            if (m_ctx.isSlideshowActive && !m_ctx.slideshowPaused &&
+            if (m_ctx.isSlideshowActive && !m_ctx.slideshowPaused && IsWindowEnabled(hWnd) &&
                 !m_ctx.isLoading && !m_ctx.directoryScanPending) {
                 if (m_ctx.currentImageIndex < 0 || m_ctx.imageFiles.size() < 2 ||
                     (!m_ctx.wrapAroundNavigation &&

@@ -109,6 +109,10 @@ int wmain() {
     Check(ctx.slideshowPaused && ctx.isSlideshowActive, "paused slideshow ignores queued tick");
     app.WndProc(ctx.hWnd, WM_COMMAND, IDM_PLAY_PAUSE, 0);
     Check(!ctx.slideshowPaused, "resume slideshow");
+    EnableWindow(ctx.hWnd, FALSE);
+    app.WndProc(ctx.hWnd, WM_TIMER, SLIDESHOW_TIMER_ID, 0);
+    Check(ctx.isSlideshowActive, "modal dialog blocks slideshow ticks");
+    EnableWindow(ctx.hWnd, TRUE);
     app.WndProc(ctx.hWnd, WM_TIMER, SLIDESHOW_TIMER_ID, 0);
     Check(!ctx.isSlideshowActive && ctx.currentImageIndex == 2 &&
         ctx.loadSequenceId == loadSequence, "stop at last image without wrapping");
@@ -119,6 +123,16 @@ int wmain() {
     app.OnDirReady(ctx.directoryScanId - 1);
     expect(ctx.imageFiles, { 0, 2, 1 });
     Check(ctx.directoryScanPending, "navigation keeps interrupted sort pending");
+    ctx.directoryScanPending = false;
+    ctx.imageLoadWorkerActive = true; // Leave requests queued.
+    ctx.pendingNavigationIndex = 1;
+    app.OnImageReady(AppContext::ImageLoadStatus::Failed, ctx.loadSequenceId);
+    Check(ctx.currentImageIndex == -1, "failed slide is not the displayed image");
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_NEXT_IMG, 0);
+    Check(ctx.isLoading && ctx.pendingNavigationIndex == 2, "advance past failed slide");
+    app.OnImageReady(AppContext::ImageLoadStatus::Failed, ctx.loadSequenceId);
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_FIRST_IMG, 0);
+    Check(ctx.isLoading && ctx.pendingNavigationIndex == 0, "jump after failed slide");
     DestroyWindow(ctx.hWnd);
     fs::remove_all(folder);
     std::puts("Folder browsing checks passed");
