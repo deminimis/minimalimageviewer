@@ -551,6 +551,13 @@ struct AppContext {
     }
     bool preserveView = false;
     WORD hotkeys[Act_Count]{};
+    struct {
+        WORD middleClick = IDM_TOGGLE_ZOOM;
+        WORD xButton1 = IDM_PREV_IMG;
+        WORD xButton2 = IDM_NEXT_IMG;
+        WORD doubleClick = IDM_FIT_TO_WINDOW;
+        WORD ctrlDoubleClick = IDM_FIT_TO_WINDOW;
+    } mouse;
     std::vector<WORD> bindingOverrides[Act_Count];
     WORD menuHotkeys[Act_Count]{};
 

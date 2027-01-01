@@ -960,15 +960,10 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
     }
     case WM_XBUTTONDOWN: {
         WORD xButton = GET_XBUTTON_WPARAM(wParam);
-        if (xButton == XBUTTON1) { // Standard Back button
-            HandleCommand(IDM_PREV_IMG);
-            return TRUE;
-        }
-        else if (xButton == XBUTTON2) { // Standard Forward button
-            HandleCommand(IDM_NEXT_IMG);
-            return TRUE;
-        }
-        break;
+        if (xButton != XBUTTON1 && xButton != XBUTTON2) break;
+        const WORD cmd = xButton == XBUTTON1 ? m_ctx.mouse.xButton1 : m_ctx.mouse.xButton2;
+        if (cmd) HandleCommand(cmd);
+        return TRUE;
     }
     case WM_KEYDOWN:
         if (m_ctx.isSlideshowActive && (wParam == VK_UP || wParam == VK_DOWN) &&
@@ -1003,7 +998,7 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     }
     case WM_MBUTTONUP:
-        HandleCommand(IDM_TOGGLE_ZOOM);
+        if (m_ctx.mouse.middleClick) HandleCommand(m_ctx.mouse.middleClick);
         break;
     case WM_RBUTTONDOWN: {
         m_ctx.rightClickScrolled = false; // Reset flag on fresh right-click
@@ -1069,7 +1064,8 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
                 HandleCommand(IDM_NEXT_IMG);
             }
             else if (message == WM_LBUTTONDBLCLK) {
-                FitImageToWindow();
+                const WORD cmd = (wParam & MK_CONTROL) ? m_ctx.mouse.ctrlDoubleClick : m_ctx.mouse.doubleClick;
+                if (cmd) HandleCommand(cmd);
             }
             else {
                 UINT w = 0, h = 0;

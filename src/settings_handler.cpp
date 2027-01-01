@@ -237,6 +237,25 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
         m_ctx.hotkeys[Act_CustomZoom] = actions[Act_CustomZoom].defaultKey;
     }
 
+    const auto mouseCommand = [&](LPCWSTR key, WORD fallback) -> WORD {
+        wchar_t value[64];
+        GetPrivateProfileStringW(L"Mouse", key, L"", value, ARRAYSIZE(value), path.c_str());
+        const auto name = Trim(value);
+        if (name.empty()) return fallback;
+        if (Equal(name, L"None")) return 0;
+        for (const auto& action : actions) {
+            if (Equal(name, action.name)) return action.command;
+        }
+        return fallback;
+    };
+    auto& mouse = m_ctx.mouse;
+    mouse = {};
+    mouse.middleClick = mouseCommand(L"MiddleClick", mouse.middleClick);
+    mouse.xButton1 = mouseCommand(L"XButton1", mouse.xButton1);
+    mouse.xButton2 = mouseCommand(L"XButton2", mouse.xButton2);
+    mouse.doubleClick = mouseCommand(L"DoubleClick", mouse.doubleClick);
+    mouse.ctrlDoubleClick = mouseCommand(L"CtrlDoubleClick", mouse.doubleClick);
+
     wchar_t bindings[8192];
     const DWORD length = GetPrivateProfileSectionW(L"Bindings", bindings, ARRAYSIZE(bindings), path.c_str());
     if (length == ARRAYSIZE(bindings) - 2) return; // The section was truncated.

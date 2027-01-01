@@ -356,6 +356,21 @@ Key names are case-insensitive. Use letters, digits, `F1`–`F24`, or names such
 
 Other action names are `Next`, `Prev`, `First`, `Last`, `Prev10`, `Next10`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `CopyPath`, `CopyFilename`, `CopyFolder`, `Paste`, `Save`, `SaveAs`, `Rename`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `ImageDetails`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, `SortSizeDesc`, `SortCreatedAsc`, `SortCreatedDesc`, `SortExtensionAsc`, `SortExtensionDesc`, and `SortRandom`.
 
+#### Mouse bindings
+
+Close the viewer, add a `[Mouse]` section to `MIV-settings.ini`, then reopen it. Each gesture accepts one action name from the keyboard shortcuts above, regardless of its keyboard assignment. Use `None` to disable a gesture.
+
+```ini
+[Mouse]
+MiddleClick=ToggleZoom
+XButton1=Prev
+XButton2=Next
+DoubleClick=Fit
+CtrlDoubleClick=Fullscreen
+```
+
+The first four lines show the defaults. Ctrl+double-click follows `DoubleClick` unless you assign it separately. Missing or unrecognized actions use these defaults. Names are case-insensitive. Left double-clicks still respect crop mode, Ctrl+Shift zoom selection, and navigation at the window edges.
+
 ---
 
 ## ⚙️ Technical Highlights
