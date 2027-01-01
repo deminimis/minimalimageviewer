@@ -52,6 +52,14 @@ constexpr struct BindingAction {
     { L"SortSizeDesc", IDM_SORT_BY_SIZE_DESC, 0 },
     { L"ToggleZoom", IDM_TOGGLE_ZOOM, 'Z' },
     { L"ImageDetails", IDM_IMAGE_DETAILS, MAKEWORD(VK_RETURN, HOTKEYF_ALT) },
+    { L"First", IDM_FIRST_IMG, MAKEWORD(VK_HOME, HOTKEYF_EXT) },
+    { L"Last", IDM_LAST_IMG, MAKEWORD(VK_END, HOTKEYF_EXT) },
+    { L"Prev10", IDM_PREV_10_IMG, MAKEWORD(VK_PRIOR, HOTKEYF_EXT) },
+    { L"Next10", IDM_NEXT_10_IMG, MAKEWORD(VK_NEXT, HOTKEYF_EXT) },
+    { L"Rename", IDM_RENAME_IMG, VK_F2 },
+    { L"CopyPath", IDM_COPY_PATH, MAKEWORD('C', Ctrl | Shift) },
+    { L"CopyFilename", IDM_COPY_FILENAME, 0 },
+    { L"CopyFolder", IDM_COPY_FOLDER, 0 },
 };
 static_assert(ARRAYSIZE(actions) == Act_Count);
 
@@ -176,6 +184,7 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     m_ctx.askToDelete = getInt(L"Settings", L"AskToDelete", 1) == 1;
     m_ctx.preserveZoomOnResize = getInt(L"Settings", L"PreserveZoomOnResize", 0) == 1;
     m_ctx.preserveZoomBetweenImages = getInt(L"Settings", L"PreserveZoomBetweenImages", 0) == 1;
+    m_ctx.preservePanBetweenImages = getInt(L"Settings", L"PreservePanBetweenImages", 0) == 1;
     m_ctx.wrapAroundNavigation = getInt(L"Settings", L"WrapAround", 1) == 1;
     m_ctx.wheelNavigatesImages = getInt(L"Settings", L"WheelNavigatesImages", 0) == 1;
     m_ctx.showResizePercentage = getInt(L"Settings", L"ShowResizePercentage", 0) == 1;
@@ -189,9 +198,17 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     m_ctx.bgColor = (bgChoice < 0 || bgChoice > static_cast<int>(BackgroundColor::TransparentDark))
         ? BackgroundColor::Grey : static_cast<BackgroundColor>(bgChoice);
 
-    int zoomChoice = getInt(L"Settings", L"DefaultZoomMode", 0);
-    m_ctx.defaultZoomMode = (zoomChoice < 0 || zoomChoice > static_cast<int>(ZoomMode::Adaptive)) ?
-        ZoomMode::Fit : static_cast<ZoomMode>(zoomChoice);
+    auto readZoomMode = [&](LPCWSTR key) -> std::optional<ZoomMode> {
+        wchar_t value[32];
+        GetPrivateProfileStringW(L"Settings", key, L"", value, ARRAYSIZE(value), path.c_str());
+        const auto mode = Trim(value);
+        if (mode == L"0" || Equal(mode, L"Fit")) return ZoomMode::Fit;
+        if (mode == L"1" || Equal(mode, L"Actual")) return ZoomMode::Actual;
+        if (mode == L"2" || Equal(mode, L"FitNoUpscale")) return ZoomMode::Adaptive;
+        return std::nullopt;
+    };
+    m_ctx.defaultZoomMode = readZoomMode(L"DefaultZoomMode").value_or(ZoomMode::Fit);
+    m_ctx.fullscreenZoomMode = readZoomMode(L"FullscreenZoomMode");
 
     int sortChoice = getInt(L"Settings", L"SortCriteria", 0);
     m_ctx.currentSortCriteria = static_cast<SortCriteria>((sortChoice < 0 || sortChoice > 2) ? 0 : sortChoice);
@@ -246,6 +263,7 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
     writeInt(L"Settings", L"AskToDelete", m_ctx.askToDelete ? 1 : 0);
     writeInt(L"Settings", L"PreserveZoomOnResize", m_ctx.preserveZoomOnResize ? 1 : 0);
     writeInt(L"Settings", L"PreserveZoomBetweenImages", m_ctx.preserveZoomBetweenImages ? 1 : 0);
+    writeInt(L"Settings", L"PreservePanBetweenImages", m_ctx.preservePanBetweenImages ? 1 : 0);
     writeInt(L"Settings", L"WrapAround", m_ctx.wrapAroundNavigation ? 1 : 0);
     writeInt(L"Settings", L"WheelNavigatesImages", m_ctx.wheelNavigatesImages ? 1 : 0);
     writeInt(L"Settings", L"ShowResizePercentage", m_ctx.showResizePercentage ? 1 : 0);

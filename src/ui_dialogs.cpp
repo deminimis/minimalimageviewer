@@ -89,7 +89,7 @@ static void FitPreferencesToMonitor(HWND dialog, HWND monitorWindow) {
     const auto exStyle = static_cast<DWORD>(GetWindowLongPtr(dialog, GWL_EXSTYLE));
 
     // Match the client dimensions of IDD_PREFERENCES_DIALOG in Resource.rc.
-    RECT content{ 0, 0, 280, 454 };
+    RECT content{ 0, 0, 280, 468 };
     MapDialogRect(dialog, &content);
     RECT frame = content;
     AdjustWindowRectExForDpi(&frame, style & ~(WS_VSCROLL | WS_HSCROLL), FALSE, exStyle, dpi);
@@ -157,6 +157,7 @@ static void ApplyPreferencesTranslations(HWND hDlg) {
     SetDlgItemTextW(hDlg, IDC_CHECK_ASK_DELETE, Tr(StrId::AskBeforeDelete));
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM, Tr(StrId::PreserveZoom));
     SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, Tr(StrId::PreserveZoomBetweenImages));
+    SetDlgItemTextW(hDlg, IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES, Tr(StrId::PreservePanBetweenImages));
     SetDlgItemTextW(hDlg, IDC_CHECK_WRAP_AROUND, Tr(StrId::WrapAround));
     SetDlgItemTextW(hDlg, IDC_CHECK_WHEEL_NAVIGATION, Tr(StrId::WheelNavigation));
     SetDlgItemTextW(hDlg, IDC_CHECK_RESIZE_PERCENTAGE, Tr(StrId::ShowResizePercentage));
@@ -212,6 +213,8 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         setCheck(IDC_CHECK_ASK_DELETE, ctx.askToDelete);
         setCheck(IDC_CHECK_PRESERVE_ZOOM, ctx.preserveZoomOnResize);
         setCheck(IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES, ctx.preserveZoomBetweenImages);
+        setCheck(IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES, ctx.preservePanBetweenImages);
+        EnableWindow(GetDlgItem(hDlg, IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES), ctx.preserveZoomBetweenImages);
         setCheck(IDC_CHECK_WRAP_AROUND, ctx.wrapAroundNavigation);
         setCheck(IDC_CHECK_WHEEL_NAVIGATION, ctx.wheelNavigatesImages);
         setCheck(IDC_CHECK_RESIZE_PERCENTAGE, ctx.showResizePercentage);
@@ -291,6 +294,11 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
         FitPreferencesToMonitor(hDlg, hDlg);
         return TRUE;
     case WM_COMMAND:
+        if (LOWORD(wParam) == IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES) {
+            EnableWindow(GetDlgItem(hDlg, IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES),
+                IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES) == BST_CHECKED);
+            return TRUE;
+        }
         if (LOWORD(wParam) == IDC_COMBO_LANGUAGE &&
             HIWORD(wParam) == CBN_SELCHANGE) {
             HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_LANGUAGE);
@@ -350,6 +358,7 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             ctx.askToDelete = (IsDlgButtonChecked(hDlg, IDC_CHECK_ASK_DELETE) == BST_CHECKED);
             ctx.preserveZoomOnResize = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM) == BST_CHECKED);
             ctx.preserveZoomBetweenImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES) == BST_CHECKED);
+            ctx.preservePanBetweenImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES) == BST_CHECKED);
             ctx.wrapAroundNavigation = (IsDlgButtonChecked(hDlg, IDC_CHECK_WRAP_AROUND) == BST_CHECKED);
             ctx.wheelNavigatesImages = (IsDlgButtonChecked(hDlg, IDC_CHECK_WHEEL_NAVIGATION) == BST_CHECKED);
             ctx.showResizePercentage = (IsDlgButtonChecked(hDlg, IDC_CHECK_RESIZE_PERCENTAGE) == BST_CHECKED);
@@ -489,13 +498,15 @@ std::wstring ViewerApp::GetHotkeyString(WORD hk) {
 static const wchar_t* ActionNames[] = {
     L"Next Image", L"Previous Image", L"Zoom In", L"Zoom Out", L"Fit to Window", L"Actual Size",
     L"Fullscreen", L"Rotate Clockwise", L"Rotate Counter-Clockwise", L"Flip", L"Crop", L"Custom Zoom", L"Exit",
-    L"Open File", L"Refresh", L"Copy", L"Paste", L"Save", L"Save As", L"Delete Image", L"Clear Crop Selection",
+    L"Open File", L"Refresh", L"Copy File", L"Paste", L"Save", L"Save As", L"Delete Image", L"Clear Crop Selection",
     L"Restore Crop Selection",
     L"Center Image", L"Toggle OSD", L"Play/Pause Animation", L"Resume Animation",
     L"Next Frame", L"Previous Frame", L"First Frame", L"Open Context Menu", L"Toggle Slideshow",
     L"Resize Image", L"Preferences", L"Sort by Name (Ascending)", L"Sort by Name (Descending)",
     L"Sort by Date (Ascending)", L"Sort by Date (Descending)", L"Sort by Size (Ascending)",
-    L"Sort by Size (Descending)", L"Toggle Fit / Actual Size", L"Image Details"
+    L"Sort by Size (Descending)", L"Toggle Fit / Actual Size", L"Image Details",
+    L"First Image", L"Last Image", L"Previous 10 Images", L"Next 10 Images", L"Rename Image",
+    L"Copy Full Path as Text", L"Copy Filename", L"Copy Folder Path"
 };
 static_assert(ARRAYSIZE(ActionNames) == Act_Count);
 

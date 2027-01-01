@@ -134,5 +134,5 @@ void ViewerApp::ToggleFullScreen() {
         m_ctx.isFullScreen = false;
     }
 
-    UpdateZoomOnResize();
+    UpdateZoomOnResize(true);
 }

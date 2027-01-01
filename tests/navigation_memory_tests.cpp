@@ -137,11 +137,56 @@ int wmain(int argc, wchar_t** argv) {
     auto command = [&](WORD id) { app.WndProc(ctx.hWnd, WM_COMMAND, id, 0); };
     app.LoadImageFromFile((folder / files[0]).wstring());
     settle(0);
+    const auto ini = folder / L"zoom.ini";
+    WINDOWPLACEMENT placement{};
+    bool fullscreen{}, onTop{};
+    std::ofstream(ini) << "[Settings]\nDefaultZoomMode=FitNoUpscale\nFullscreenZoomMode=Fit\n";
+    app.ReadSettings(ini.wstring(), placement, fullscreen, onTop);
+    app.ApplyZoomForNewImage(false);
+    Check(ctx.zoomMode == ZoomMode::Adaptive && ctx.zoomFactor == 1, "windowed fit without enlargement");
+    ctx.isFullScreen = true;
+    app.ApplyZoomForNewImage(false);
+    Check(ctx.zoomMode == ZoomMode::Fit && ctx.zoomFactor > 1, "fullscreen fit");
+    ctx.preserveZoomBetweenImages = true;
+    ctx.isFullScreen = false;
+    app.UpdateZoomOnResize(true);
+    Check(ctx.zoomMode == ZoomMode::Adaptive && ctx.zoomFactor == 1, "restore windowed default");
+    ctx.preserveZoomOnResize = true;
+    ctx.isFullScreen = true;
+    app.UpdateZoomOnResize(true);
+    Check(ctx.zoomMode == ZoomMode::Adaptive && ctx.zoomFactor == 1, "preserve zoom on toggle");
+    ctx.isFullScreen = false;
+    std::ofstream(ini) << "[Settings]\nDefaultZoomMode=0\nFullscreenZoomMode=invalid\n";
+    app.ReadSettings(ini.wstring(), placement, fullscreen, onTop);
+    Check(!ctx.fullscreenZoomMode && ctx.defaultZoomMode == ZoomMode::Fit, "invalid fullscreen fallback");
+    Check(fs::remove(ini), "remove test settings");
     ctx.wrapAroundNavigation = false;
     const int firstSequence = ctx.loadSequenceId;
     command(IDM_PREV_IMG);
     Check(ctx.loadSequenceId == firstSequence, "wrapped despite disabled wrapping");
     ctx.wrapAroundNavigation = true;
+
+    command(IDM_LAST_IMG);
+    settle(count - 1);
+    command(IDM_FIRST_IMG);
+    settle(0);
+    command(IDM_NEXT_10_IMG);
+    settle(count - 1);
+    command(IDM_PREV_10_IMG);
+    settle(0);
+
+    // Repeat page jumps before dispatching any completions.
+    const auto filesBeforeJump = ctx.imageFiles;
+    ctx.imageFiles.resize(24, filesBeforeJump[1]);
+    command(IDM_NEXT_10_IMG);
+    Check(ctx.pendingNavigationIndex == 10, "Page Down distance");
+    command(IDM_NEXT_10_IMG);
+    Check(ctx.pendingNavigationIndex == 20, "repeated Page Down");
+    command(IDM_PREV_10_IMG);
+    Check(ctx.pendingNavigationIndex == 10, "Page Up distance");
+    command(IDM_FIRST_IMG);
+    ctx.imageFiles = filesBeforeJump;
+    settle(0);
 
     // Force a superseded completion to coexist with the next request.
     command(IDM_NEXT_IMG);
@@ -154,6 +199,27 @@ int wmain(int argc, wchar_t** argv) {
     command(IDM_PREV_IMG);
     app.WndProc(ctx.hWnd, stale.message, stale.wParam, stale.lParam);
     Check(ctx.isLoading && ctx.pendingNavigationIndex == 0, "stale completion ended current load");
+    settle(0);
+
+    // Keep (75%, 25%) centered from 512x256 to 4096x32 and back.
+    ctx.preserveZoomBetweenImages = true;
+    ctx.preservePanBetweenImages = true;
+    ctx.zoomMode = ZoomMode::Manual;
+    ctx.zoomFactor = 2.0f;
+    ctx.offsetX = -256;
+    ctx.offsetY = 128;
+    command(IDM_NEXT_IMG);
+    settle(1);
+    Check(ctx.offsetX == -2048 && ctx.offsetY == 16, "relative center changed");
+    command(IDM_PREV_IMG);
+    settle(0);
+    Check(ctx.offsetX == -256 && ctx.offsetY == 128, "pan round trip failed");
+    ctx.preservePanBetweenImages = false;
+    command(IDM_NEXT_IMG);
+    settle(1);
+    Check(ctx.offsetX == 0 && ctx.offsetY == 0 && ctx.zoomFactor == 2, "zoom-only navigation");
+    ctx.preserveZoomBetweenImages = false;
+    command(IDM_PREV_IMG);
     settle(0);
 
     Usage baseline{}, peak{};

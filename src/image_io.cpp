@@ -1292,6 +1292,25 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
     auto result = std::move(*m_ctx.completedImageLoad);
     m_ctx.completedImageLoad.reset();
 
+    // Offsets are measured from the center of the oriented, zoomed image.
+    auto displayedSize = [this]() -> D2D1_SIZE_F {
+        UINT width, height;
+        if (!GetCurrentImageSize(&width, &height) || !width || !height) return {};
+        if (m_ctx.rotationAngle == 90 || m_ctx.rotationAngle == 270) std::swap(width, height);
+        return { width * m_ctx.zoomFactor, height * m_ctx.zoomFactor };
+    };
+    std::optional<D2D1_POINT_2F> center;
+    if (m_ctx.preservePanBetweenImages && m_ctx.preserveZoomBetweenImages &&
+        m_ctx.hasShownImage && !m_ctx.preserveView && !m_ctx.readingMode) {
+        const auto size = displayedSize();
+        if (size.width > 0 && size.height > 0) {
+            center = D2D1_POINT_2F{
+                std::clamp(0.5f - m_ctx.offsetX / size.width, 0.0f, 1.0f),
+                std::clamp(0.5f - m_ctx.offsetY / size.height, 0.0f, 1.0f)
+            };
+        }
+    }
+
     StopAnimationTimer();
     ResetFileImage();
     m_ctx.isAnimationPaused = false;
@@ -1398,6 +1417,11 @@ void ViewerApp::OnImageReady(AppContext::ImageLoadStatus status, int seqId) {
     }
     else {
         ApplyZoomForNewImage(m_ctx.startAtEnd);
+        if (center) {
+            const auto size = displayedSize();
+            m_ctx.offsetX = (0.5f - center->x) * size.width;
+            m_ctx.offsetY = (0.5f - center->y) * size.height;
+        }
     }
     m_ctx.startAtEnd = false;
 

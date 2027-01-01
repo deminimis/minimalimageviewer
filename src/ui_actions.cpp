@@ -73,6 +73,93 @@ void ViewerApp::OpenFileAction() {
     }
 }
 
+namespace {
+struct RenameDialog {
+    ViewerApp& app;
+    int sequence;
+    std::wstring path, stem, extension;
+};
+
+DWORD RenameFile(RenameDialog& dialog, const std::wstring& stem) {
+    auto& ctx = dialog.app.GetContext();
+    if (ctx.isLoading || ctx.loadSequenceId != dialog.sequence || ctx.loadingFilePath != dialog.path ||
+        ctx.currentImageIndex < 0 || static_cast<size_t>(ctx.currentImageIndex) >= ctx.imageFiles.size())
+        return ERROR_OPERATION_ABORTED;
+    if (ctx.ioBusy[2]) return ERROR_BUSY;
+    if (stem == dialog.stem) return ERROR_SUCCESS;
+    if (stem.find_first_not_of(L" .") == std::wstring::npos || stem.back() == L' ' || stem.back() == L'.' ||
+        stem.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos)
+        return ERROR_INVALID_NAME;
+
+    const auto name = stem + dialog.extension;
+    const auto path = dialog.path.substr(0, dialog.path.size() - dialog.stem.size() - dialog.extension.size()) + name;
+    if (path.size() >= MAX_PATH || name.size() > 255) return ERROR_FILENAME_EXCED_RANGE;
+    // A single non-replacing move also protects against a destination created during the dialog.
+    if (!MoveFileExW(dialog.path.c_str(), path.c_str(), 0)) return GetLastError();
+
+    ctx.loadingFilePath = path;
+    ctx.imageFiles[ctx.currentImageIndex] = ctx.LoadingEntry();
+    ctx.imageProperties.filePath = path;
+    if (ctx.imageTitleDetails.starts_with(dialog.path))
+        ctx.imageTitleDetails.replace(0, dialog.path.size(), path);
+    ctx.isOsdCacheValid = false;
+    dialog.app.UpdateWindowTitle();
+    dialog.app.StartDirectoryScan();
+    InvalidateRect(ctx.hWnd, nullptr, FALSE);
+    return ERROR_SUCCESS;
+}
+
+INT_PTR CALLBACK RenameDialogProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) {
+        SetWindowLongPtrW(hwnd, DWLP_USER, lp);
+        const auto& dialog = *reinterpret_cast<RenameDialog*>(lp);
+        SetWindowTextW(hwnd, Tr(StrId::RenameImage));
+        SetDlgItemTextW(hwnd, IDOK, Tr(StrId::Ok));
+        SetDlgItemTextW(hwnd, IDCANCEL, Tr(StrId::Cancel));
+        SetDlgItemTextW(hwnd, IDC_RENAME_EXTENSION, dialog.extension.c_str());
+        HWND edit = GetDlgItem(hwnd, IDC_RENAME_STEM);
+        SetWindowTextW(edit, dialog.stem.c_str());
+        SetFocus(edit);
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        return FALSE;
+    }
+    if (msg != WM_COMMAND) return FALSE;
+    if (LOWORD(wp) == IDOK) {
+        auto& dialog = *reinterpret_cast<RenameDialog*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        wchar_t stem[MAX_PATH]{};
+        GetDlgItemTextW(hwnd, IDC_RENAME_STEM, stem, ARRAYSIZE(stem));
+        const DWORD error = RenameFile(dialog, stem);
+
+        if (error) {
+            wchar_t message[512] = {};
+            if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                error, 0, message, ARRAYSIZE(message), nullptr))
+                wcscpy_s(message, L"Could not rename the image.");
+            MessageBoxW(hwnd, message, Tr(StrId::RenameImage), MB_ICONERROR);
+            SetFocus(GetDlgItem(hwnd, IDC_RENAME_STEM));
+            return TRUE;
+        }
+    }
+    else if (LOWORD(wp) != IDCANCEL) return FALSE;
+    EndDialog(hwnd, LOWORD(wp));
+    return TRUE;
+}
+}
+
+void ViewerApp::RenameCurrentImage() {
+    if (!CanUseCurrentFile() || !CanShowImageDetails()) return;
+    const auto& path = m_ctx.loadingFilePath;
+    const std::wstring name = PathFindFileNameW(path.c_str());
+    const auto dot = name.find_last_of(L'.');
+    const auto split = dot == 0 || dot == std::wstring::npos ? name.size() : dot;
+    RenameDialog dialog{ *this, m_ctx.loadSequenceId, path, name.substr(0, split), name.substr(split) };
+    const bool playing = m_ctx.isSlideshowActive;
+    m_ctx.isSlideshowActive = false;
+    DialogBoxParamW(m_ctx.hInst, MAKEINTRESOURCEW(IDD_RENAME_IMAGE), m_ctx.hWnd,
+        RenameDialogProc, reinterpret_cast<LPARAM>(&dialog));
+    m_ctx.isSlideshowActive = playing;
+}
+
 void ViewerApp::DeleteCurrentImage() {
     if (!CanUseCurrentFile()) return;
 
@@ -147,36 +234,46 @@ void ViewerApp::HandleDropFiles(HDROP hDrop) {
     DragFinish(hDrop);
 }
 
-void ViewerApp::HandleCopy() {
-    if (OpenClipboard(m_ctx.hWnd)) {
-        EmptyClipboard();
-        // Copy as CF_HDROP (File Path Only)
-        if (!m_ctx.loadingFilePath.empty() && m_ctx.loadingFilePath != L"Clipboard Image") {
-            size_t size = (m_ctx.loadingFilePath.length() + 1) * sizeof(wchar_t);
-            HGLOBAL hMemDrop = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + size + sizeof(wchar_t));
-            if (hMemDrop) {
-                BYTE* pData = static_cast<BYTE*>(GlobalLock(hMemDrop));
-                if (pData) {
-                    DROPFILES* pDrop = reinterpret_cast<DROPFILES*>(pData);
-                    pDrop->pFiles = sizeof(DROPFILES);
-                    pDrop->pt = { 0, 0 };
-                    pDrop->fNC = FALSE;
-                    pDrop->fWide = TRUE;
-                    wchar_t* pPath = reinterpret_cast<wchar_t*>(pData + sizeof(DROPFILES));
-                    wcscpy_s(pPath, m_ctx.loadingFilePath.length() + 1, m_ctx.loadingFilePath.c_str());
+void ViewerApp::HandleCopy(WORD cmd) {
+    const auto& path = m_ctx.loadingFilePath;
+    if (path.empty() || path == L"Clipboard Image") return;
 
-                    GlobalUnlock(hMemDrop);
-                    if (!SetClipboardData(CF_HDROP, hMemDrop)) {
-                        GlobalFree(hMemDrop);
-                    }
-                }
-                else {
-                    GlobalFree(hMemDrop);
-                }
-            }
-        }
+    wchar_t folder[MAX_PATH];
+    const wchar_t* text = path.c_str();
+    if (cmd == IDM_COPY_FILENAME) text = PathFindFileNameW(text);
+    if (cmd == IDM_COPY_FOLDER) {
+        if (path.size() >= ARRAYSIZE(folder)) return;
+        wcscpy_s(folder, text);
+        if (!PathRemoveFileSpecW(folder) || !folder[0]) return;
+        text = folder;
+    }
+
+    // CF_HDROP needs a DROPFILES header and a double-null-terminated list.
+    const bool file = cmd == IDM_COPY;
+    const size_t bytes = (wcslen(text) + 1) * sizeof(wchar_t);
+    const size_t extra = file ? sizeof(DROPFILES) + sizeof(wchar_t) : 0;
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes + extra);
+    if (!memory) return;
+    auto* data = static_cast<BYTE*>(GlobalLock(memory));
+    if (!data) {
+        GlobalFree(memory);
+        return;
+    }
+    if (file) {
+        auto* drop = reinterpret_cast<DROPFILES*>(data);
+        drop->pFiles = sizeof(DROPFILES);
+        drop->fWide = TRUE;
+        data += sizeof(DROPFILES);
+    }
+    memcpy(data, text, bytes);
+    GlobalUnlock(memory);
+
+    if (OpenClipboard(m_ctx.hWnd)) {
+        if (EmptyClipboard() && SetClipboardData(file ? CF_HDROP : CF_UNICODETEXT, memory))
+            memory = nullptr; // Windows owns the allocation.
         CloseClipboard();
     }
+    if (memory) GlobalFree(memory);
 }
 
 void ViewerApp::HandlePaste() {

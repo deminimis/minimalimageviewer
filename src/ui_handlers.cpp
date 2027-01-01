@@ -189,11 +189,30 @@ void ViewerApp::HandleCommand(WORD cmd) {
             LoadImageFromFile(currentFile);
         }
         break;
-    case IDM_COPY:          HandleCopy(); break;
+    case IDM_COPY:
+    case IDM_COPY_PATH:
+    case IDM_COPY_FILENAME:
+    case IDM_COPY_FOLDER:   HandleCopy(cmd); break;
     case IDM_PASTE:
         m_ctx.pasteRetryUntil = GetTickCount64() + 300;
         HandlePaste();
         break;
+    case IDM_FIRST_IMG:
+    case IDM_LAST_IMG:
+    case IDM_PREV_10_IMG:
+    case IDM_NEXT_10_IMG: {
+        if (m_ctx.imageFiles.empty() || m_ctx.currentImageIndex < 0) break;
+        const int last = static_cast<int>(m_ctx.imageFiles.size()) - 1;
+        const int origin = m_ctx.isLoading && m_ctx.pendingNavigationIndex >= 0
+            ? m_ctx.pendingNavigationIndex : m_ctx.currentImageIndex;
+        int target;
+        if (cmd == IDM_FIRST_IMG) target = 0;
+        else if (cmd == IDM_LAST_IMG) target = last;
+        else if (cmd == IDM_PREV_10_IMG) target = std::max(0, origin - 10);
+        else target = origin >= last - 10 ? last : origin + 10;
+        if (target != origin) LoadImageAtIndex(target, target < origin, target);
+        break;
+    }
     case IDM_NEXT_IMG:
     case IDM_PREV_IMG: {
         const int direction = cmd == IDM_NEXT_IMG ? 1 : -1;
@@ -254,6 +273,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
                 m_ctx.settingsPath.c_str());
         }
         break;
+    case IDM_RENAME_IMG:    RenameCurrentImage(); break;
     case IDM_DELETE_IMG:    DeleteCurrentImage(); break;
     case IDM_EXIT:
         if (m_ctx.isCropMode) HandleCommand(IDM_CROP);
@@ -443,7 +463,12 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     addAction(hMenu, IDM_OPEN, Act_Open, Tr(StrId::OpenImage));
     addAction(hMenu, IDM_REFRESH, Act_Refresh, Tr(StrId::Refresh));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    addAction(hMenu, IDM_COPY, Act_Copy, Tr(StrId::Copy));
+    const UINT copyFlags = m_ctx.loadingFilePath.empty() || m_ctx.loadingFilePath == L"Clipboard Image"
+        ? MF_GRAYED : MF_STRING;
+    addAction(hMenu, IDM_COPY, Act_Copy, Tr(StrId::Copy), copyFlags);
+    addAction(hMenu, IDM_COPY_PATH, Act_CopyPath, Tr(StrId::CopyPath), copyFlags);
+    addAction(hMenu, IDM_COPY_FILENAME, Act_CopyFilename, Tr(StrId::CopyFilename), copyFlags);
+    addAction(hMenu, IDM_COPY_FOLDER, Act_CopyFolder, Tr(StrId::CopyFolder), copyFlags);
     addAction(hMenu, IDM_PASTE, Act_Paste, Tr(StrId::Paste));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     addAction(hMenu, IDM_NEXT_IMG, Act_Next, Tr(StrId::NextImage));
@@ -526,6 +551,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     AppendMenuW(hMenu, MF_STRING, IDM_KEYBINDINGS, Tr(StrId::Keybindings));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
+    addAction(hMenu, IDM_RENAME_IMG, Act_Rename, Tr(StrId::RenameImage), locationFlags);
     addAction(hMenu, IDM_DELETE_IMG, Act_Delete, Tr(StrId::DeleteImage), locationFlags);
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     addAction(hMenu, IDM_EXIT, Act_Exit, Tr(StrId::Exit));

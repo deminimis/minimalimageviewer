@@ -65,6 +65,18 @@
 #define IDM_CROP_RATIO_FIRST        1090 // 1090-1097 reserved for crop ratios
 #define IDM_SHOW_TOOLBAR            1098
 #define IDM_IMAGE_DETAILS           1099
+#define IDM_FIRST_IMG               1100
+#define IDM_LAST_IMG                1101
+#define IDM_PREV_10_IMG             1102
+#define IDM_NEXT_10_IMG             1103
+#define IDM_RENAME_IMG              1104
+#define IDM_COPY_PATH               1105
+#define IDM_COPY_FILENAME           1106
+#define IDM_COPY_FOLDER             1107
+
+#define IDD_RENAME_IMAGE            208
+#define IDC_RENAME_STEM             1901
+#define IDC_RENAME_EXTENSION        1902
 
 #define IDD_IMAGE_DETAILS           207
 #define IDC_DETAILS_TEXT           2053
@@ -111,6 +123,7 @@
 #define IDC_CHECK_WHEEL_NAVIGATION  2038
 #define IDC_RADIO_ZOOM_ADAPTIVE     2039
 #define IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES 2040
+#define IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES 2055
 #define IDC_CHECK_SHOW_IMAGE_COUNTER 2050
 #define IDC_STATIC_NAVIGATION_GROUP 2051
 #define IDC_STATIC_BG_LABEL         2052

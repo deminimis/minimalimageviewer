@@ -43,6 +43,7 @@ static void Check(bool ok, const char* message) {
 static int reports = 0;
 static int allocations = 0;
 static int frees = 0;
+static UINT expectedFormat = CF_HDROP;
 static bool acceptClipboard = false;
 static bool clipboardOpen = false;
 static HGLOBAL clipboardData = nullptr;
@@ -70,7 +71,7 @@ static HANDLE WINAPI GetData(UINT format) {
     return format == CF_HDROP ? clipboardData : nullptr;
 }
 static HANDLE WINAPI SetData(UINT format, HANDLE memory) {
-    Check(format == CF_HDROP && clipboardOpen, "copy uses open file clipboard");
+    Check(format == expectedFormat && clipboardOpen, "copy uses expected clipboard format");
     if (!acceptClipboard) return nullptr;
     clipboardData = memory;
     return memory;
@@ -184,10 +185,62 @@ int wmain() {
     GlobalFree(clipboardData);
     clipboardData = nullptr;
 
+    expectedFormat = CF_UNICODETEXT;
+    auto checkText = [&](WORD command, const wchar_t* expected) {
+        app.WndProc(ctx.hWnd, WM_COMMAND, command, 0);
+        Check(clipboardData && !clipboardOpen, "text transferred and clipboard closed");
+        const auto* text = static_cast<const wchar_t*>(GlobalLock(clipboardData));
+        Check(text && wcscmp(text, expected) == 0, "exact unquoted Unicode clipboard text");
+        GlobalUnlock(clipboardData);
+        GlobalFree(clipboardData);
+        clipboardData = nullptr;
+    };
+    checkText(IDM_COPY_FOLDER, L"C:\\");
+    ctx.loadingFilePath = L"C:\\My Photos\\猫 01.final.JPG";
+    checkText(IDM_COPY_PATH, ctx.loadingFilePath.c_str());
+    checkText(IDM_COPY_FILENAME, L"猫 01.final.JPG");
+    checkText(IDM_COPY_FOLDER, L"C:\\My Photos");
+    acceptClipboard = false;
+    const int previousFrees = frees;
+    app.HandleCopy(IDM_COPY_PATH);
+    Check(frees == previousFrees + 1 && !clipboardOpen, "failed text transfer frees allocation");
+    ctx.loadingFilePath = L"Clipboard Image";
+    const int previousAllocations = allocations;
+    app.HandleCopy(IDM_COPY_FILENAME);
+    Check(allocations == previousAllocations && !clipboardOpen, "clipboard image has no filename");
+    ctx.loadingFilePath = L"C:\\existing.bmp";
+
     const auto fixture = std::filesystem::temp_directory_path() /
         (L"miv-file-actions-" + std::to_wstring(GetCurrentProcessId()) + L".bmp");
     { wil::unique_hfile file(CreateFileW(fixture.c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)); Check(static_cast<bool>(file), "delete fixture"); }
+    {
+        ViewerApp viewer;
+        auto& state = viewer.GetContext();
+        state.hWnd = ctx.hWnd;
+        state.loadingFilePath = fixture.wstring();
+        state.imageTitleDetails = state.loadingFilePath + L" 10x10";
+        state.imageFilePrefix = fixture.parent_path().wstring() + L"\\";
+        state.imageFiles = { fixture.filename().wstring() };
+        state.currentImageIndex = 0;
+        RenameDialog rename{ viewer, state.loadSequenceId, state.loadingFilePath, fixture.stem().wstring(), L".bmp" };
+        Check(RenameFile(rename, L"..\\escape") == ERROR_INVALID_NAME, "reject directory traversal");
+        Check(RenameFile(rename, L"  ") == ERROR_INVALID_NAME, "reject blank name");
+        const auto stem = rename.stem + L".edited";
+        const auto target = fixture.parent_path() / (stem + L".bmp");
+        {
+            wil::unique_hfile occupied(CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_DELETE, nullptr,
+                CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+            Check(static_cast<bool>(occupied), "create occupied destination");
+            Check(RenameFile(rename, stem) != ERROR_SUCCESS && state.loadingFilePath == fixture.wstring() &&
+                std::filesystem::exists(fixture), "collision leaves original intact");
+        }
+        Check(RenameFile(rename, stem) == ERROR_SUCCESS && std::filesystem::exists(target) &&
+            state.ImagePath(0) == target.wstring() && state.loadingFilePath == target.wstring() &&
+            state.imageTitleDetails == target.wstring() + L" 10x10" && state.loadSequenceId == rename.sequence &&
+            !state.pendingImageLoad, "rename keeps current image and updates compact listing and title");
+        Check(MoveFileW(target.c_str(), fixture.c_str()), "restore delete fixture");
+    }
     ctx.askToDelete = false;
     ctx.isLoading = false;
     ctx.imageLoadWorkerActive = true; // Keep requests queued without decoding.

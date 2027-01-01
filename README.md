@@ -150,12 +150,24 @@ To save a crop, rotation, or flip from one of these formats, press `Ctrl+Shift+S
 - Actual Size (`Ctrl+NumpadMultiply`, `Ctrl+8`, or `Ctrl+Shift+8`)
 - Toggle Fit to Window and Actual Size (`Z` or middle mouse button)
 - Custom zoom dialog (`Ctrl+Alt+Z`)
-- Next / previous image navigation
+- Use the right and left arrows for the next or previous image.
+- Press `Home` for the first image or `End` for the last image in the current sort order.
+- Press `Page Up` to move back 10 images or `Page Down` to move forward 10. These jumps stop at the first or last image, even when wraparound is enabled.
     - Use arrow keys, customizable keys, mouse cursor on sides of screen, mouse buttons, or right click + scroll 
     - Enable **Use mouse wheel to switch images** in Preferences to navigate with the plain wheel. Hold `Ctrl` to zoom; the wheel still zooms in crop mode.
 - Choose **Fit to Window**, **Actual Size (100%)**, or **Fit to Window (up to 100%)** as the default zoom mode in Preferences. The last option fits large images while keeping small images at their actual size.
+- To use a separate fullscreen default, close MIV and edit the existing `[Settings]` section of `MIV-settings.ini`. For example, to enlarge small images only in fullscreen:
+
+  ```ini
+  [Settings]
+  DefaultZoomMode=FitNoUpscale
+  FullscreenZoomMode=Fit
+  ```
+
+  Both keys accept `Fit` (0), `Actual` (1), or `FitNoUpscale` (2). MIV saves `DefaultZoomMode` as a number. Omit `FullscreenZoomMode` to use the same default in both modes. **Preserve zoom on resize/fullscreen** takes priority when switching modes.
 - Enable **Preserve zoom on resize/fullscreen** to retain the current zoom when resizing or toggling fullscreen.
 - Enable **Preserve zoom between images** to keep the chosen fit/actual-size mode or manual zoom level while browsing. Fit modes are recalculated for each image.
+- With that option enabled, select **Preserve pan position between images** to keep the same relative point centered as you browse photos of different sizes. For example, center a subject's eyes and use the arrow keys to compare focus. Reading Mode keeps its own page positioning.
 - Choose **View → Show Toolbar** for previous/next image, zoom in/out, rotate clockwise, and fit buttons. The toolbar is off by default and hides when the window is too small or launched with `--no-context-menu`.
 
 #### Reading mode
@@ -266,10 +278,13 @@ scroll step apply to the current session.
 - Save As exports PNG, JPEG, or BMP. Choose PNG to retain transparency.
 - Resize + save new file
 - Save As, Resize, and Set Wallpaper run in the background using the image and edits selected when the operation started. You can browse during encoding; completion will not navigate back if you have moved to another image. One of these exports can run at a time.
+- Rename with `F2` (keeps the extension and refuses to overwrite existing files)
 - Delete (Recycle Bin safe delete)
 - If Windows cannot recycle a file, deletion fails with an error instead of permanently deleting it
 - Clipboard support:
-  - Copy image path
+  - `Ctrl+C` copies the file for pasting into Explorer.
+  - `Ctrl+Shift+C` copies the full path as plain text without quotes.
+  - **Copy Filename** includes the extension. **Copy Folder Path** copies the containing folder. Both are available in the context menu and have no default shortcut.
   - Paste images from clipboard
   - `Ctrl+V` accepts copied image files, bitmaps, and PNG clipboard data, with a short retry if the clipboard is busy
 - Open file location instantly
@@ -320,7 +335,7 @@ Each `[Bindings]` entry replaces that action's default or dialog shortcut. Use `
 
 Key names are case-insensitive. Use letters, digits, `F1`–`F24`, or names such as `Esc`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`, `Up`, `Down`, and `AppsKey`. Numpad keys use `Numpad0`–`Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, and `NumpadDecimal`. Punctuation such as `+`, `-`, and `*` follows the active keyboard layout when the viewer reads the shortcut. Combine a key with `Ctrl`, `Shift`, or `Alt`, then use `|` between alternatives.
 
-Other action names are `Next`, `Prev`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `Paste`, `Save`, `SaveAs`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `ImageDetails`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
+Other action names are `Next`, `Prev`, `First`, `Last`, `Prev10`, `Next10`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `CopyPath`, `CopyFilename`, `CopyFolder`, `Paste`, `Save`, `SaveAs`, `Rename`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `ImageDetails`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
 
 ---
 

@@ -116,6 +116,8 @@ enum ActionID {
     Act_AnimNext, Act_AnimPrev, Act_AnimFirst, Act_ContextMenu, Act_Slideshow,
     Act_Resize, Act_Preferences, Act_SortNameAsc, Act_SortNameDesc, Act_SortDateAsc,
     Act_SortDateDesc, Act_SortSizeAsc, Act_SortSizeDesc, Act_ToggleZoom, Act_ImageDetails,
+    Act_First, Act_Last, Act_Prev10, Act_Next10, Act_Rename,
+    Act_CopyPath, Act_CopyFilename, Act_CopyFolder,
     Act_Count
 };
 
@@ -334,6 +336,10 @@ struct AppContext {
     SortCriteria currentSortCriteria = SortCriteria::ByName;
     bool isSortAscending = true;
     ZoomMode defaultZoomMode = ZoomMode::Fit;
+    std::optional<ZoomMode> fullscreenZoomMode;
+    ZoomMode AutomaticZoomMode() const {
+        return isFullScreen ? fullscreenZoomMode.value_or(defaultZoomMode) : defaultZoomMode;
+    }
     ZoomMode zoomMode = ZoomMode::Fit;
     bool hasShownImage = false;
 
@@ -468,6 +474,7 @@ struct AppContext {
     bool askToDelete = true;
     bool preserveZoomOnResize = false;
     bool preserveZoomBetweenImages = false;
+    bool preservePanBetweenImages = false;
     bool wrapAroundNavigation = true;
     bool wheelNavigatesImages = false;
     bool showResizePercentage = false;
@@ -650,10 +657,11 @@ public:
     void StopAnimationTimer();
     void ScheduleAnimationFrame();
     void UpdateViewToCurrentFrame();
+    void RenameCurrentImage();
     void DeleteCurrentImage();
     void HandleDropFiles(HDROP hDrop);
     void HandlePaste();
-    void HandleCopy();
+    void HandleCopy(WORD cmd = IDM_COPY);
     void OpenFileLocationAction();
     void SetWallpaper();
     void ShowImageProperties();
@@ -665,7 +673,7 @@ public:
     void CreateDeviceResources();
     void DiscardDeviceResources();
     void FitImageToWindow(ZoomMode mode = ZoomMode::Fit);
-    void UpdateZoomOnResize();
+    void UpdateZoomOnResize(bool fullscreenChanged = false);
     void ApplyZoomForNewImage(bool backwards);
     enum class ReadingPosition { Top, Bottom, Keep };
     void FitReadingPage(ReadingPosition position);

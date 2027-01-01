@@ -645,15 +645,20 @@ void ViewerApp::FitImageToWindow(ZoomMode mode) {
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
-void ViewerApp::UpdateZoomOnResize() {
+void ViewerApp::UpdateZoomOnResize(bool fullscreenChanged) {
+    // Carry the new mode through navigation, including an image still loading.
+    if (fullscreenChanged && m_ctx.fullscreenZoomMode && !m_ctx.preserveZoomOnResize && !m_ctx.readingMode) {
+        m_ctx.zoomMode = m_ctx.AutomaticZoomMode();
+    }
     if (m_ctx.isLoading) return;
 
     if (m_ctx.readingFit) {
         FitReadingPage(ReadingPosition::Keep);
     }
     else if (!m_ctx.preserveZoomOnResize && !m_ctx.readingMode) {
-        const ZoomMode mode = m_ctx.preserveZoomBetweenImages ? m_ctx.zoomMode : m_ctx.defaultZoomMode;
-        FitImageToWindow(mode == ZoomMode::Adaptive ? ZoomMode::Adaptive : ZoomMode::Fit);
+        const ZoomMode mode = m_ctx.preserveZoomBetweenImages ? m_ctx.zoomMode : m_ctx.AutomaticZoomMode();
+        if (m_ctx.fullscreenZoomMode && (fullscreenChanged || m_ctx.isFullScreen) && mode == ZoomMode::Actual) SetActualSize();
+        else FitImageToWindow(mode == ZoomMode::Adaptive ? ZoomMode::Adaptive : ZoomMode::Fit);
     }
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
@@ -664,7 +669,7 @@ void ViewerApp::ApplyZoomForNewImage(bool backwards) {
     }
     else {
         const ZoomMode mode = m_ctx.preserveZoomBetweenImages && m_ctx.hasShownImage ?
-            m_ctx.zoomMode : m_ctx.defaultZoomMode;
+            m_ctx.zoomMode : m_ctx.AutomaticZoomMode();
         switch (mode) {
         case ZoomMode::Fit:
         case ZoomMode::Adaptive: FitImageToWindow(mode); break;
