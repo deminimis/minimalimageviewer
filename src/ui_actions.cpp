@@ -380,6 +380,37 @@ void ViewerApp::HandlePaste() {
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
 
+void ViewerApp::OpenExternalEditor() {
+    const auto& path = m_ctx.loadingFilePath;
+    if (!CanUseCurrentFile() || path.empty() || path == L"Clipboard Image" ||
+        path.find(L'"') != std::wstring::npos) return;
+
+    wchar_t editor[MAX_PATH + 1]{};
+    const DWORD length = GetPrivateProfileStringW(L"ExternalApps", L"Editor", L"",
+        editor, ARRAYSIZE(editor), m_ctx.settingsPath.c_str());
+    if (length >= ARRAYSIZE(editor) - 1 || PathGetDriveNumberW(editor) < 0 ||
+        editor[2] != L'\\' || wcschr(editor, L'"') || _wcsicmp(PathFindExtensionW(editor), L".exe")) {
+        MessageBoxW(m_ctx.hWnd, L"Set Editor under [ExternalApps] in MIV-settings.ini "
+            L"to the full path of an .exe file, without arguments.", L"External Editor", MB_ICONINFORMATION);
+        return;
+    }
+
+    std::wstring command = L"\"";
+    command += editor;
+    command += L"\" \"";
+    command += path;
+    command += L'"';
+    STARTUPINFOW startup{ sizeof(startup) };
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(editor, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+        MessageBoxW(m_ctx.hWnd, L"Could not start the external editor. Check the Editor path in MIV-settings.ini.",
+            L"External Editor", MB_ICONERROR);
+        return;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+}
+
 void ViewerApp::OpenFileLocationAction() {
     if (!CanUseCurrentFile()) return;
     PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(m_ctx.loadingFilePath.c_str());

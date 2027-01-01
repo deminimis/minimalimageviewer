@@ -6,6 +6,7 @@
 #include <memory>
 #include <format>
 #include <algorithm>
+#include <random>
 #include <cstdlib>
 #include <shlwapi.h> 
 #include <filesystem>
@@ -1161,9 +1162,13 @@ std::vector<std::wstring> ViewerApp::ScanDirectory(const std::wstring& directory
         if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !IsImageFile(data.cFileName)) continue;
 
         ULONGLONG key = 0;
-        if (criteria == SortCriteria::ByDateModified) {
-            key = (static_cast<ULONGLONG>(data.ftLastWriteTime.dwHighDateTime) << 32) |
-                data.ftLastWriteTime.dwLowDateTime;
+        if (criteria == SortCriteria::ByDateModified || criteria == SortCriteria::ByDateCreated) {
+            const auto& time = criteria == SortCriteria::ByDateCreated ? data.ftCreationTime : data.ftLastWriteTime;
+            key = (static_cast<ULONGLONG>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+        }
+        else if (criteria == SortCriteria::ByExtension) {
+            // Store the offset within the filename so removing a shared prefix is safe.
+            key = PathFindExtensionW(data.cFileName) - data.cFileName;
         }
         else if (criteria == SortCriteria::ByFileSize) {
             key = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
@@ -1180,22 +1185,36 @@ std::vector<std::wstring> ViewerApp::ScanDirectory(const std::wstring& directory
     } while (FindNextFileW(search.get(), &data));
 
     if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return {};
-    // Abort the sequential sort without changing its ordering mid-comparison.
-    struct Cancelled {};
-    unsigned comparisons = 0;
-    try {
-        std::ranges::sort(foundFiles, [&](const FileInfo& a, const FileInfo& b) {
-            if (++comparisons % 256 == 0 &&
-                (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown)) throw Cancelled{};
-            int cmp = 0;
-            if (criteria != SortCriteria::ByName) {
-                cmp = (a.sortKey > b.sortKey) - (a.sortKey < b.sortKey);
-            }
-            // Natural names also give files with equal dates/sizes a consistent order.
-            if (cmp == 0) cmp = StrCmpLogicalW(a.path.c_str() + nameOffset, b.path.c_str() + nameOffset);
-            return ascending ? cmp < 0 : cmp > 0;
-        });
-    } catch (const Cancelled&) { return {}; }
+    if (criteria == SortCriteria::Random) {
+        LARGE_INTEGER seed{};
+        QueryPerformanceCounter(&seed);
+        std::minstd_rand rng(seed.LowPart);
+        for (size_t n = foundFiles.size(); n > 1; --n) {
+            if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return {};
+            std::swap(foundFiles[n - 1], foundFiles[std::uniform_int_distribution<size_t>(0, n - 1)(rng)]);
+        }
+    }
+    else {
+        // Abort the sequential sort without changing its ordering mid-comparison.
+        struct Cancelled {};
+        unsigned comparisons = 0;
+        try {
+            std::ranges::sort(foundFiles, [&](const FileInfo& a, const FileInfo& b) {
+                if (++comparisons % 256 == 0 &&
+                    (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown)) throw Cancelled{};
+                int cmp = 0;
+                if (criteria == SortCriteria::ByExtension) {
+                    cmp = _wcsicmp(a.path.c_str() + nameOffset + a.sortKey, b.path.c_str() + nameOffset + b.sortKey);
+                }
+                else if (criteria != SortCriteria::ByName) {
+                    cmp = (a.sortKey > b.sortKey) - (a.sortKey < b.sortKey);
+                }
+                // Break ties using natural filename order.
+                if (cmp == 0) cmp = StrCmpLogicalW(a.path.c_str() + nameOffset, b.path.c_str() + nameOffset);
+                return ascending ? cmp < 0 : cmp > 0;
+            });
+        } catch (const Cancelled&) { return {}; }
+    }
 
     if (m_ctx.directoryScanId != scanId || m_ctx.isShuttingDown) return {};
     std::vector<std::wstring> result;

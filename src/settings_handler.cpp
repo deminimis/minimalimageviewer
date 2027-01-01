@@ -60,6 +60,12 @@ constexpr struct BindingAction {
     { L"CopyPath", IDM_COPY_PATH, MAKEWORD('C', Ctrl | Shift) },
     { L"CopyFilename", IDM_COPY_FILENAME, 0 },
     { L"CopyFolder", IDM_COPY_FOLDER, 0 },
+    { L"ExternalEditor", IDM_EXTERNAL_EDITOR, 'E' },
+    { L"SortCreatedAsc", IDM_SORT_BY_CREATED_ASC, 0 },
+    { L"SortCreatedDesc", IDM_SORT_BY_CREATED_DESC, 0 },
+    { L"SortExtensionAsc", IDM_SORT_BY_EXTENSION_ASC, 0 },
+    { L"SortExtensionDesc", IDM_SORT_BY_EXTENSION_DESC, 0 },
+    { L"SortRandom", IDM_SORT_BY_RANDOM, 0 },
 };
 static_assert(ARRAYSIZE(actions) == Act_Count);
 
@@ -211,7 +217,8 @@ void ViewerApp::ReadSettings(const std::wstring& path, WINDOWPLACEMENT& wp, bool
     m_ctx.fullscreenZoomMode = readZoomMode(L"FullscreenZoomMode");
 
     int sortChoice = getInt(L"Settings", L"SortCriteria", 0);
-    m_ctx.currentSortCriteria = static_cast<SortCriteria>((sortChoice < 0 || sortChoice > 2) ? 0 : sortChoice);
+    m_ctx.currentSortCriteria = sortChoice >= 0 && sortChoice <= static_cast<int>(SortCriteria::Random)
+        ? static_cast<SortCriteria>(sortChoice) : SortCriteria::ByName;
 
     m_ctx.isSortAscending = getInt(L"Settings", L"SortAscending", 1) == 1;
     wp.length = sizeof(WINDOWPLACEMENT);

@@ -15,6 +15,15 @@ static BOOL WINAPI Close();
 static BOOL WINAPI Empty();
 static HANDLE WINAPI GetData(UINT);
 
+static std::wstring launchedEditor, launchedCommand;
+static BOOL WINAPI CaptureLaunch(LPCWSTR exe, LPWSTR command, LPSECURITY_ATTRIBUTES,
+    LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION) {
+    launchedEditor = exe;
+    launchedCommand = command;
+    return FALSE;
+}
+
+#define CreateProcessW CaptureLaunch
 #define MessageBoxW Report
 #define CoCreateInstance CreateInstance
 #define SetClipboardData SetData
@@ -25,6 +34,7 @@ static HANDLE WINAPI GetData(UINT);
 #define EmptyClipboard Empty
 #define GetClipboardData GetData
 #include "../src/ui_actions.cpp"
+#undef CreateProcessW
 #include "../src/image_io.cpp"
 #undef MessageBoxW
 #undef CoCreateInstance
@@ -143,6 +153,34 @@ int wmain() {
     ctx.currentDirectory = L"C:\\";
     ctx.imageFiles = { ctx.loadingFilePath };
     ctx.currentImageIndex = 0;
+    const auto ini = std::filesystem::temp_directory_path() /
+        (L"miv-editor-" + std::to_wstring(GetCurrentProcessId()) + L".ini");
+    ctx.settingsPath = ini.wstring();
+    auto setEditor = [&](LPCWSTR value) {
+        Check(WritePrivateProfileStringW(L"ExternalApps", L"Editor", value, ini.c_str()), "editor setting");
+    };
+    for (auto invalid : { L"paint.exe", L"C:paint.exe", L"C:\\edit.cmd", L"C:\\edit.exe -x" }) {
+        setEditor(invalid);
+        app.OpenExternalEditor();
+        Check(launchedEditor.empty(), "reject invalid editor");
+    }
+    const auto editor = L"C:\\Program Files\\paint.exe";
+    setEditor(editor);
+    ctx.isLoading = true;
+    app.OpenExternalEditor();
+    Check(launchedEditor.empty(), "skip loading file");
+    ctx.isLoading = false;
+    ctx.loadingFilePath = L"C:\\a & %b% \u732b.png";
+    int priorReports = reports;
+    app.OpenExternalEditor();
+    Check(launchedEditor == editor && reports == priorReports + 1, "explicit editor and launch failure");
+    int argc = 0;
+    auto argv = CommandLineToArgvW(launchedCommand.c_str(), &argc);
+    Check(argv && argc == 2 && launchedEditor == argv[0] && ctx.loadingFilePath == argv[1], "single filename argument");
+    LocalFree(argv);
+    std::filesystem::remove(ini);
+    ctx.settingsPath.clear();
+    ctx.loadingFilePath = ctx.imageFiles[0];
     ctx.isLoading = true;
     ctx.isCropMode = true;
     const int sequence = ctx.loadSequenceId;

@@ -506,7 +506,9 @@ static const wchar_t* ActionNames[] = {
     L"Sort by Date (Ascending)", L"Sort by Date (Descending)", L"Sort by Size (Ascending)",
     L"Sort by Size (Descending)", L"Toggle Fit / Actual Size", L"Image Details",
     L"First Image", L"Last Image", L"Previous 10 Images", L"Next 10 Images", L"Rename Image",
-    L"Copy Full Path as Text", L"Copy Filename", L"Copy Folder Path"
+    L"Copy Full Path as Text", L"Copy Filename", L"Copy Folder Path", L"Open in External Editor",
+    L"Sort by Date Created (Ascending)", L"Sort by Date Created (Descending)",
+    L"Sort by Extension (Ascending)", L"Sort by Extension (Descending)", L"Random Order"
 };
 static_assert(ARRAYSIZE(ActionNames) == Act_Count);
 

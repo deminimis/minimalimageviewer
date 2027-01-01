@@ -204,8 +204,12 @@ scroll step apply to the current session.
 - Sort by:
   - Name
   - Date Modified
+  - Date Created (filesystem creation time)
   - File Size
-- Ascending / descending sorting
+  - File Extension (case-insensitive)
+- Choose ascending or descending order. Ties use natural filename order.
+- **Random Order** shuffles the folder once per scan. Select it again to reshuffle. Next and Previous follow the same order until the next scan.
+- Sorting uses directory entries without opening images or reading EXIF metadata.
 - Natural filename order (for example, `image2` before `image10`)
 - Sorting runs in the background and retains the current image, rotation, flip, and view
 - Optional **Show Image Counter** in Preferences displays the current position and folder total independently of the OSD; enabled by default
@@ -316,6 +320,17 @@ scroll step apply to the current session.
   - Default zoom mode
 - Preferences are grouped into Appearance, Navigation, and Behavior, with scrollbars when needed on small screens or at high display scaling
 
+#### External editor
+
+Press **E** to open the current image file in your editor. Add this section to `MIV-settings.ini` and replace the example with the full drive-letter path to a trusted executable.
+
+```ini
+[ExternalApps]
+Editor=C:\Program Files\paint.net\paintdotnet.exe
+```
+
+MIV passes the saved file as a single argument. Commands, scripts, and extra options are unsupported. Enable **Auto Refresh (Reload if file changes)** in Preferences to see changes when you save over the same file. To change the shortcut, use **Open in External Editor** in Keybindings or set `ExternalEditor` under `[Bindings]`.
+
 #### Custom shortcuts
 
 Use **Keybindings** in the context menu (`AppsKey` or `Shift+F10`) to set one shortcut per action. For multiple shortcuts, close the viewer, edit `MIV-settings.ini`, then reopen it. The portable build uses the file beside the executable. The Store build uses the app's local data under `deminimis\MinimalImageViewer`.
@@ -335,7 +350,7 @@ Each `[Bindings]` entry replaces that action's default or dialog shortcut. Use `
 
 Key names are case-insensitive. Use letters, digits, `F1`–`F24`, or names such as `Esc`, `Enter`, `Space`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`, `Up`, `Down`, and `AppsKey`. Numpad keys use `Numpad0`–`Numpad9`, `NumpadAdd`, `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, and `NumpadDecimal`. Punctuation such as `+`, `-`, and `*` follows the active keyboard layout when the viewer reads the shortcut. Combine a key with `Ctrl`, `Shift`, or `Alt`, then use `|` between alternatives.
 
-Other action names are `Next`, `Prev`, `First`, `Last`, `Prev10`, `Next10`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `CopyPath`, `CopyFilename`, `CopyFolder`, `Paste`, `Save`, `SaveAs`, `Rename`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `ImageDetails`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, and `SortSizeDesc`.
+Other action names are `Next`, `Prev`, `First`, `Last`, `Prev10`, `Next10`, `ZoomIn`, `ZoomOut`, `Fullscreen`, `RotateCW`, `RotateCCW`, `Flip`, `Crop`, `CustomZoom`, `Open`, `Refresh`, `Copy`, `CopyPath`, `CopyFilename`, `CopyFolder`, `Paste`, `Save`, `SaveAs`, `Rename`, `Delete`, `Undo`, `Redo`, `CenterImage`, `ToggleOSD`, `ImageDetails`, `PlayPause`, `ResumeAnim`, `AnimNext`, `AnimPrev`, `AnimFirst`, `ContextMenu`, `Slideshow`, `SortNameDesc`, `SortDateAsc`, `SortDateDesc`, `SortSizeAsc`, `SortSizeDesc`, `SortCreatedAsc`, `SortCreatedDesc`, `SortExtensionAsc`, `SortExtensionDesc`, and `SortRandom`.
 
 ---
 

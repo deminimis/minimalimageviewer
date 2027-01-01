@@ -73,6 +73,12 @@
 #define IDM_COPY_PATH               1105
 #define IDM_COPY_FILENAME           1106
 #define IDM_COPY_FOLDER             1107
+#define IDM_EXTERNAL_EDITOR         1108
+#define IDM_SORT_BY_CREATED_ASC 1110
+#define IDM_SORT_BY_CREATED_DESC 1111
+#define IDM_SORT_BY_EXTENSION_ASC 1112
+#define IDM_SORT_BY_EXTENSION_DESC 1113
+#define IDM_SORT_BY_RANDOM 1114
 
 #define IDD_RENAME_IMAGE            208
 #define IDC_RENAME_STEM             1901

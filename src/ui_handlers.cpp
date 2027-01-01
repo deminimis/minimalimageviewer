@@ -304,6 +304,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
         break;
     }
     case IDM_OPEN_LOCATION: OpenFileLocationAction(); break;
+    case IDM_EXTERNAL_EDITOR: OpenExternalEditor(); break;
     case IDM_PROPERTIES:    ShowImageProperties(); break;
     case IDM_IMAGE_DETAILS: ShowImageDetails(); break;
     case IDM_SLIDESHOW:
@@ -402,10 +403,20 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_SORT_BY_DATE_DESC:
     case IDM_SORT_BY_SIZE_ASC:
     case IDM_SORT_BY_SIZE_DESC:
+    case IDM_SORT_BY_CREATED_ASC:
+    case IDM_SORT_BY_CREATED_DESC:
+    case IDM_SORT_BY_EXTENSION_ASC:
+    case IDM_SORT_BY_EXTENSION_DESC:
+    case IDM_SORT_BY_RANDOM:
     {
-        m_ctx.isSortAscending = (cmd == IDM_SORT_BY_NAME_ASC || cmd == IDM_SORT_BY_DATE_ASC || cmd == IDM_SORT_BY_SIZE_ASC);
+        m_ctx.isSortAscending = cmd == IDM_SORT_BY_NAME_ASC || cmd == IDM_SORT_BY_DATE_ASC ||
+            cmd == IDM_SORT_BY_SIZE_ASC || cmd == IDM_SORT_BY_CREATED_ASC || cmd == IDM_SORT_BY_EXTENSION_ASC ||
+            cmd == IDM_SORT_BY_RANDOM;
         if (cmd == IDM_SORT_BY_NAME_ASC || cmd == IDM_SORT_BY_NAME_DESC) m_ctx.currentSortCriteria = SortCriteria::ByName;
         else if (cmd == IDM_SORT_BY_DATE_ASC || cmd == IDM_SORT_BY_DATE_DESC) m_ctx.currentSortCriteria = SortCriteria::ByDateModified;
+        else if (cmd == IDM_SORT_BY_CREATED_ASC || cmd == IDM_SORT_BY_CREATED_DESC) m_ctx.currentSortCriteria = SortCriteria::ByDateCreated;
+        else if (cmd == IDM_SORT_BY_EXTENSION_ASC || cmd == IDM_SORT_BY_EXTENSION_DESC) m_ctx.currentSortCriteria = SortCriteria::ByExtension;
+        else if (cmd == IDM_SORT_BY_RANDOM) m_ctx.currentSortCriteria = SortCriteria::Random;
         else m_ctx.currentSortCriteria = SortCriteria::ByFileSize;
 
         // Keep the navigation indices stable until OnImageReady starts the scan.
@@ -486,6 +497,11 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     addSortItem(IDM_SORT_BY_DATE_DESC, Act_SortDateDesc, SortCriteria::ByDateModified, false, Tr(StrId::SortDateDesc));
     addSortItem(IDM_SORT_BY_SIZE_ASC, Act_SortSizeAsc, SortCriteria::ByFileSize, true, Tr(StrId::SortSizeAsc));
     addSortItem(IDM_SORT_BY_SIZE_DESC, Act_SortSizeDesc, SortCriteria::ByFileSize, false, Tr(StrId::SortSizeDesc));
+    addSortItem(IDM_SORT_BY_CREATED_ASC, Act_SortCreatedAsc, SortCriteria::ByDateCreated, true, Tr(StrId::SortCreatedAsc));
+    addSortItem(IDM_SORT_BY_CREATED_DESC, Act_SortCreatedDesc, SortCriteria::ByDateCreated, false, Tr(StrId::SortCreatedDesc));
+    addSortItem(IDM_SORT_BY_EXTENSION_ASC, Act_SortExtensionAsc, SortCriteria::ByExtension, true, Tr(StrId::SortExtensionAsc));
+    addSortItem(IDM_SORT_BY_EXTENSION_DESC, Act_SortExtensionDesc, SortCriteria::ByExtension, false, Tr(StrId::SortExtensionDesc));
+    addSortItem(IDM_SORT_BY_RANDOM, Act_SortRandom, SortCriteria::Random, true, Tr(StrId::SortRandom));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSortMenu, Tr(StrId::SortBy));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 

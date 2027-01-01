@@ -14,7 +14,7 @@ int wmain() {
     const auto folder = fs::temp_directory_path() /
         (L"miv-folder-test-" + std::to_wstring(GetCurrentProcessId()));
     Check(fs::create_directory(folder), "create unique fixture directory");
-    const wchar_t* names[] = { L"image2.bmp", L"image10.bmp", L"image1.bmp" };
+    const wchar_t* names[] = { L"image2.PNG", L"image10.jpg", L"image1.png" };
     const DWORD sizes[] = { 30, 10, 20 };
     for (int i = 0; i < 3; ++i) {
         wil::unique_hfile file(CreateFileW((folder / names[i]).c_str(), GENERIC_WRITE,
@@ -26,7 +26,9 @@ int wmain() {
         ULARGE_INTEGER ticks{};
         ticks.QuadPart = 132000000000000000ULL + i * 10000000ULL;
         FILETIME time{ ticks.LowPart, ticks.HighPart };
-        Check(SetFileTime(file.get(), nullptr, nullptr, &time), "set fixture date");
+        ticks.QuadPart = 131000000000000000ULL + ((i + 2) % 3) * 10000000ULL;
+        FILETIME created{ ticks.LowPart, ticks.HighPart };
+        Check(SetFileTime(file.get(), &created, nullptr, &time), "set fixture dates");
     }
     fs::create_directory(folder / L"directory.bmp");
     { std::FILE* file = nullptr; _wfopen_s(&file, (folder / L"ignored.txt").c_str(), L"wb");
@@ -43,6 +45,13 @@ int wmain() {
     expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByFileSize, false), { 0, 2, 1 });
     expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByDateModified, true), { 0, 1, 2 });
     expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByDateModified, false), { 2, 1, 0 });
+    expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByDateCreated, true), { 1, 2, 0 });
+    expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByDateCreated, false), { 0, 2, 1 });
+    expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByExtension, true), { 1, 2, 0 });
+    expect(app.ScanDirectory(folder.wstring(), 0, SortCriteria::ByExtension, false), { 0, 2, 1 });
+    auto shuffled = app.ScanDirectory(folder.wstring(), 0, SortCriteria::Random, true);
+    std::ranges::sort(shuffled);
+    expect(shuffled, { 2, 1, 0 });
     Check(app.ScanDirectory(folder.wstring(), -1, SortCriteria::ByName, true).empty(), "cancelled scan");
     Check(app.ScanDirectory((folder / L"missing").wstring(), 0, SortCriteria::ByName, true).empty(), "missing directory");
 
@@ -57,6 +66,12 @@ int wmain() {
     ctx.isFlippedHorizontal = true;
     const int loadSequence = ctx.loadSequenceId;
     std::unique_lock holdWorker(ctx.wicMutex);
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SORT_BY_RANDOM, 0);
+    Check(ctx.currentSortCriteria == SortCriteria::Random, "random command");
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SORT_BY_EXTENSION_DESC, 0);
+    Check(ctx.currentSortCriteria == SortCriteria::ByExtension && !ctx.isSortAscending, "extension command");
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SORT_BY_CREATED_ASC, 0);
+    Check(ctx.currentSortCriteria == SortCriteria::ByDateCreated && ctx.isSortAscending, "creation command");
     for (int i = 0; i < 60; ++i) {
         app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SORT_BY_NAME_ASC + i % 6, 0);
     }

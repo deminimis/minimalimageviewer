@@ -98,7 +98,10 @@ enum class BackgroundColor {
 enum class SortCriteria {
     ByName = 0,
     ByDateModified = 1,
-    ByFileSize = 2
+    ByFileSize = 2,
+    ByDateCreated,
+    ByExtension,
+    Random
 };
 
 enum class ZoomMode {
@@ -117,7 +120,8 @@ enum ActionID {
     Act_Resize, Act_Preferences, Act_SortNameAsc, Act_SortNameDesc, Act_SortDateAsc,
     Act_SortDateDesc, Act_SortSizeAsc, Act_SortSizeDesc, Act_ToggleZoom, Act_ImageDetails,
     Act_First, Act_Last, Act_Prev10, Act_Next10, Act_Rename,
-    Act_CopyPath, Act_CopyFilename, Act_CopyFolder,
+    Act_CopyPath, Act_CopyFilename, Act_CopyFolder, Act_ExternalEditor,
+    Act_SortCreatedAsc, Act_SortCreatedDesc, Act_SortExtensionAsc, Act_SortExtensionDesc, Act_SortRandom,
     Act_Count
 };
 
@@ -663,6 +667,7 @@ public:
     void HandlePaste();
     void HandleCopy(WORD cmd = IDM_COPY);
     void OpenFileLocationAction();
+    void OpenExternalEditor();
     void SetWallpaper();
     void ShowImageProperties();
     void OpenPreferencesDialog();
