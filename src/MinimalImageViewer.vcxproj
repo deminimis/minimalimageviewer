@@ -39,6 +39,7 @@
     <ClInclude Include="version.h" />
     <ClInclude Include="operation_limits.h" />
     <ClInclude Include="preview_scale.h" />
+    <ClInclude Include="animation_blend.h" />
   </ItemGroup>
   <ItemGroup>
     <Image Include="app.ico" />

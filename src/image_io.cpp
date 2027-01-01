@@ -1,4 +1,5 @@
 #include "viewer.h"
+#include "animation_blend.h"
 #include "exif_utils.h"
 #include "operation_limits.h"
 #include "preview_scale.h"
@@ -1696,19 +1697,7 @@ ComPtr<IWICBitmapSource> ViewerApp::GetCompositedAnimationFrame(UINT targetIndex
                     for (UINT y = 0; y < count; ++y) {
                         BYTE* dest = pixels + (meta.top + top + y) * pitch + meta.left * 4;
                         const BYTE* src = m_ctx.animationScratch.data() + y * stride;
-                        for (UINT x = 0; x < stride; x += 4) {
-                            const BYTE alpha = src[x + 3];
-                            if (alpha == 255) {
-                                memcpy(dest + x, src + x, 4);
-                            }
-                            else if (alpha > 0) {
-                                const BYTE inv = 255 - alpha;
-                                dest[x] = src[x] + (dest[x] * inv) / 255;
-                                dest[x + 1] = src[x + 1] + (dest[x + 1] * inv) / 255;
-                                dest[x + 2] = src[x + 2] + (dest[x + 2] * inv) / 255;
-                                dest[x + 3] = alpha + (dest[x + 3] * inv) / 255;
-                            }
-                        }
+                        BlendAnimationRow(dest, src, columns);
                     }
                 }
             }

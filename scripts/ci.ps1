@@ -16,6 +16,7 @@ $objects = Get-ChildItem out/x64/obj -Filter *.obj
 # Tests that include implementation files must omit their compiled counterparts.
 $suites = [ordered]@{
     stb_decoder = $null
+    animation_blend = $null
     hdr_decode = $null
     operation_limits = @('image_io')
     background_failures = @('image_io', 'image_edit')
