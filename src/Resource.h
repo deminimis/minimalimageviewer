@@ -33,6 +33,9 @@
 #define IDM_PREFERENCES             1039
 #define IDM_KEYBINDINGS             1043
 
+#define IDD_SHORTCUT_HELP           209
+#define IDC_SHORTCUT_HELP           1201
+#define IDC_SHORTCUT_LIST           1202
 #define IDD_KEYBINDINGS_DIALOG      204
 #define IDD_ZOOM_DIALOG             205
 #define IDC_COMBO_ACTION            2024

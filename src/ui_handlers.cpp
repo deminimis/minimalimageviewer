@@ -966,6 +966,11 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         return TRUE;
     }
     case WM_KEYDOWN:
+        // Configured accelerators have already had first chance at F1.
+        if (wParam == VK_F1 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_SHIFT) >= 0) {
+            if (!(lParam & (1L << 30))) ShowShortcutHelp(hWnd);
+            return 0;
+        }
         if (m_ctx.isSlideshowActive && (wParam == VK_UP || wParam == VK_DOWN) &&
             GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) >= 0) {
             auto& seconds = m_ctx.slideshowIntervalSeconds;

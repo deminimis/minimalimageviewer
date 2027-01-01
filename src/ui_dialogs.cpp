@@ -464,12 +464,12 @@ std::wstring ViewerApp::GetHotkeyString(WORD hk) {
     case VK_END: wcscpy_s(keyName, L"End"); break;
     case VK_PRIOR: wcscpy_s(keyName, L"Page Up"); break;
     case VK_NEXT: wcscpy_s(keyName, L"Page Down"); break;
-    case VK_ADD:
+    case VK_ADD: wcscpy_s(keyName, L"Numpad +"); break;
     case VK_OEM_PLUS: wcscpy_s(keyName, L"+"); break;
-    case VK_SUBTRACT:
+    case VK_SUBTRACT: wcscpy_s(keyName, L"Numpad -"); break;
     case VK_OEM_MINUS: wcscpy_s(keyName, L"-"); break;
-    case VK_MULTIPLY: wcscpy_s(keyName, L"*"); break;
-    case VK_DIVIDE: wcscpy_s(keyName, L"/"); break;
+    case VK_MULTIPLY: wcscpy_s(keyName, L"Numpad *"); break;
+    case VK_DIVIDE: wcscpy_s(keyName, L"Numpad /"); break;
     case VK_TAB: wcscpy_s(keyName, L"Tab"); break;
     case VK_APPS: wcscpy_s(keyName, L"AppsKey"); break;
     case VK_NUMPAD0: wcscpy_s(keyName, L"Numpad 0"); break;
@@ -512,6 +512,46 @@ static const wchar_t* ActionNames[] = {
 };
 static_assert(ARRAYSIZE(ActionNames) == Act_Count);
 
+void ViewerApp::ShowShortcutHelp(HWND owner) {
+    DialogBoxParamW(m_ctx.hInst, MAKEINTRESOURCEW(IDD_SHORTCUT_HELP), owner, ShortcutHelpProc, (LPARAM)this);
+}
+
+INT_PTR CALLBACK ViewerApp::ShortcutHelpProc(HWND dlg, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_INITDIALOG) {
+        auto* app = reinterpret_cast<ViewerApp*>(lParam);
+        std::wstring labels[Act_Count];
+        app->GetShortcutLabels(labels);
+        HWND list = GetDlgItem(dlg, IDC_SHORTCUT_LIST);
+        int tab = 140;
+        SendMessageW(list, LB_SETTABSTOPS, 1, (LPARAM)&tab);
+        HDC dc = GetDC(list);
+        auto oldFont = SelectObject(dc, (HFONT)SendMessageW(list, WM_GETFONT, 0, 0));
+        LONG width = 0;
+        for (int i = 0; i < Act_Count; ++i) {
+            if (labels[i].empty()) continue;
+            std::wstring row = ActionNames[i];
+            row += L"\t";
+            row += labels[i];
+            SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)row.c_str());
+            SIZE size{};
+            GetTextExtentPoint32W(dc, labels[i].c_str(), static_cast<int>(labels[i].size()), &size);
+            width = (std::max)(width, size.cx);
+        }
+        SelectObject(dc, oldFont);
+        ReleaseDC(list, dc);
+        RECT offset{ 0, 0, tab + 6, 0 };
+        MapDialogRect(dlg, &offset);
+        SendMessageW(list, LB_SETHORIZONTALEXTENT, offset.right + width, 0);
+        SendMessageW(list, LB_SETCURSEL, 0, 0);
+        return TRUE;
+    }
+    if (message == WM_COMMAND && (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)) {
+        EndDialog(dlg, LOWORD(wParam));
+        return TRUE;
+    }
+    return FALSE;
+}
+
 INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam) {
     ViewerApp* pApp = GetAppFromDialog<ViewerApp>(hDlg, message, lParam);
     if (!pApp) return (INT_PTR)FALSE;
@@ -547,6 +587,9 @@ INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARA
             return (INT_PTR)TRUE;
         }
         switch (LOWORD(wParam)) {
+        case IDC_SHORTCUT_HELP:
+            pApp->ShowShortcutHelp(hDlg);
+            return TRUE;
         case IDOK: {
             int idx = static_cast<int>(SendMessageW(GetDlgItem(hDlg, IDC_COMBO_ACTION), CB_GETCURSEL, 0, 0));
             if (idx != CB_ERR && ctx.bindingOverrides[idx].empty()) {

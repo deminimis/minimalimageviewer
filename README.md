@@ -337,6 +337,8 @@ MIV passes the saved file as a single argument. Commands, scripts, and extra opt
 
 #### Custom shortcuts
 
+Press `F1` in the viewer or choose **Keybindings > Help** to see active shortcuts, including alternate keys. If you assign `F1` to another action, that action takes priority.
+
 Use **Keybindings** in the context menu (`AppsKey` or `Shift+F10`) to set one shortcut per action. For multiple shortcuts, close the viewer, edit `MIV-settings.ini`, then reopen it. The portable build uses the file beside the executable. The Store build uses the app's local data under `deminimis\MinimalImageViewer`.
 
 ```ini

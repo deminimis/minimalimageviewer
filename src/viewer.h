@@ -686,6 +686,9 @@ public:
     void SetWallpaper();
     void ShowImageProperties();
     void OpenPreferencesDialog();
+    void ShowShortcutHelp(HWND owner);
+    static INT_PTR CALLBACK ShortcutHelpProc(HWND, UINT, WPARAM, LPARAM);
+    void GetShortcutLabels(std::wstring (&labels)[Act_Count]);
     void OpenKeybindingsDialog();
     std::wstring GetHotkeyString(WORD hk);
     void OpenZoomDialog();

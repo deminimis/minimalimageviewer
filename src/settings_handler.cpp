@@ -315,6 +315,26 @@ void ViewerApp::WriteSettings(const std::wstring& path, const WINDOWPLACEMENT& w
     WritePrivateProfileStringW(NULL, NULL, NULL, path.c_str());
 }
 
+void ViewerApp::GetShortcutLabels(std::wstring (&labels)[Act_Count]) {
+    const auto table = m_ctx.hAccelTable.get();
+    if (!table) return;
+    const int count = CopyAcceleratorTableW(table, nullptr, 0);
+    std::vector<ACCEL> entries(count);
+    CopyAcceleratorTableW(table, entries.data(), count);
+    for (const auto& entry : entries) {
+        BYTE mods = 0;
+        if (entry.fVirt & FCONTROL) mods |= Ctrl;
+        if (entry.fVirt & FSHIFT) mods |= Shift;
+        if (entry.fVirt & FALT) mods |= HOTKEYF_ALT;
+        for (int i = 0; i < Act_Count; ++i) {
+            if (actions[i].command != entry.cmd) continue;
+            if (!labels[i].empty()) labels[i] += L", ";
+            labels[i] += GetHotkeyString(WithExtendedKey(MAKEWORD(entry.key, mods)));
+            break;
+        }
+    }
+}
+
 void ViewerApp::UpdateAcceleratorTable() {
     m_ctx.hAccelTable.reset();
     std::fill_n(m_ctx.menuHotkeys, Act_Count, 0);
