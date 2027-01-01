@@ -100,7 +100,9 @@ enum class StrId {
     ShowResizePercentage,
     ResizePercentage,
     CropAspectRatio,
+    FixedCropSize,
     CropFreeform,
+    CropOriginal,
     ExitCrop,
     ShowToolbar,
 
@@ -230,7 +232,9 @@ static const wchar_t* const g_translations[][15] = {
     /* ShowResizePercentage */ { L"Show percentage in Resize Image", L"Mostrar porcentaje al cambiar tamaño", L"调整图像大小时显示百分比", L"Afficher le pourcentage de redimensionnement", L"Prozentfeld beim Ändern der Bildgröße anzeigen", L"Mostrar porcentagem ao redimensionar", L"画像サイズの変更時に割合を表示", L"Показывать проценты при изменении размера", L"Mostra percentuale nel ridimensionamento", L"이미지 크기 조정 시 백분율 표시", L"Показувати відсоток під час зміни розміру", L"Hiện phần trăm khi đổi kích thước", L"إظهار النسبة المئوية عند تغيير حجم الصورة", L"छवि का आकार बदलते समय प्रतिशत दिखाएँ", L"Pokaż procent przy zmianie rozmiaru" },
     /* ResizePercentage */   { L"Percentage:", L"Porcentaje:", L"百分比：", L"Pourcentage :", L"Prozent:", L"Porcentagem:", L"割合：", L"Проценты:", L"Percentuale:", L"백분율:", L"Відсоток:", L"Phần trăm:", L"النسبة المئوية:", L"प्रतिशत:", L"Procent:" },
     /* CropAspectRatio */     { L"Crop Aspect Ratio", L"Proporción de recorte", L"裁剪宽高比", L"Rapport de recadrage", L"Seitenverhältnis beim Zuschneiden", L"Proporção de recorte", L"トリミングの縦横比", L"Пропорции обрезки", L"Proporzioni di ritaglio", L"자르기 화면 비율", L"Пропорції кадрування", L"Tỷ lệ cắt ảnh", L"نسبة أبعاد القص", L"क्रॉप का पक्षानुपात", L"Proporcje kadrowania" },
+    /* FixedCropSize */       { L"Fixed Crop Size", L"Tamaño de recorte fijo", L"固定裁剪尺寸", L"Taille de recadrage fixe", L"Feste Zuschnittgröße", L"Tamanho de recorte fixo", L"固定サイズで切り抜き", L"Фиксированный размер обрезки", L"Dimensioni di ritaglio fisse", L"고정 자르기 크기", L"Фіксований розмір кадрування", L"Kích thước cắt cố định", L"حجم قص ثابت", L"निश्चित क्रॉप आकार", L"Stały rozmiar kadrowania" },
     /* CropFreeform */        { L"Freeform", L"Libre", L"自由裁剪", L"Libre", L"Frei", L"Livre", L"自由", L"Свободная обрезка", L"Libero", L"자유", L"Довільні", L"Tự do", L"حر", L"मुक्त रूप", L"Dowolne" },
+    /* CropOriginal */        { L"Original", L"Original", L"原始比例", L"Original", L"Original", L"Original", L"元の比率", L"Исходное", L"Originale", L"원본", L"Оригінал", L"Gốc", L"الأصلي", L"मूल", L"Oryginalne" },
     /* ExitCrop */            { L"Exit Crop Mode", L"Salir del modo de recorte", L"退出裁剪模式", L"Quitter le mode recadrage", L"Zuschneidemodus beenden", L"Sair do modo de recorte", L"トリミングモードを終了", L"Выйти из режима обрезки", L"Esci dalla modalità ritaglio", L"자르기 모드 종료", L"Вийти з режиму кадрування", L"Thoát chế độ cắt ảnh", L"الخروج من وضع القص", L"क्रॉप मोड से बाहर निकलें", L"Wyjdź z trybu kadrowania" },
     /* ShowToolbar */         { L"Show Toolbar", L"Mostrar barra de herramientas", L"显示工具栏", L"Afficher la barre d’outils", L"Symbolleiste anzeigen", L"Mostrar barra de ferramentas", L"ツールバーを表示", L"Показать панель инструментов", L"Mostra barra degli strumenti", L"도구 모음 표시", L"Показати панель інструментів", L"Hiện thanh công cụ", L"إظهار شريط الأدوات", L"टूलबार दिखाएँ", L"Pokaż pasek narzędzi" }
 };

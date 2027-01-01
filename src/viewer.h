@@ -23,6 +23,7 @@
 #include <propvarutil.h>
 #include <shlobj.h>
 #include <vector>
+#include <span>
 #include <string>
 #include <algorithm>
 #include <cmath>
@@ -82,6 +83,7 @@ constexpr UINT AUTO_REFRESH_TIMER_ID = 3;
 constexpr UINT LOADING_TIMER_ID = 4;
 constexpr UINT NAV_DEBOUNCE_TIMER_ID = 6;
 constexpr UINT KEYBINDING_TIMER_ID = 7;
+constexpr int MaxSlideshowSeconds = USER_TIMER_MAXIMUM / 1000;
 constexpr UINT SLIDESHOW_TIMER_ID = 8;
 constexpr UINT PASTE_RETRY_TIMER_ID = 9;
 constexpr UINT ANIMATION_COMPOSE_TIMER_ID = 10;
@@ -461,6 +463,8 @@ struct AppContext {
     bool isCropMode = false;
     bool isSelectingCropRect = false;
     SIZE cropRatio = {}; // Ratio in source image coordinates, or zero for freeform.
+    bool cropOriginalRatio = false;
+    SIZE fixedCropSize = {}; // Source pixels, zero for adjustable selections.
     D2D1_RECT_F cropRect = {};
     std::optional<D2D1_RECT_F> cropRedoRect;
     D2D1_POINT_2F cropAnchor = {};
@@ -471,6 +475,8 @@ struct AppContext {
     bool isFading = false;
     ULONGLONG fadeStartTime = 0;
     bool isAutoRefresh = false;
+    bool playlistActive = false;
+    bool slideshowPaused = false;
     bool isSlideshowActive = false;
     int slideshowIntervalSeconds = 3;
     bool smoothScaling = true;
@@ -624,6 +630,7 @@ public:
     void UpdateWindowTitleOnZoom();
     void OpenFileAction();
     void LoadImageAtIndex(int index, bool startAtEnd = false, int navigationIndex = -1) {
+        if (m_ctx.playlistActive) navigationIndex = index;
         if (m_ctx.imageFilePrefix.empty()) LoadImageFromFile(m_ctx.imageFiles[index], startAtEnd, navigationIndex);
         else LoadImageFromFile(m_ctx.ImagePath(index), startAtEnd, navigationIndex);
     }
@@ -647,6 +654,7 @@ public:
     void ResizeImageAction();
     void ApplyEffectsToView();
     void ClearCrop();
+    void PlaceFixedCrop(float left, float top, UINT width, UINT height);
     bool HasCrop() const;
     void SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating);
     bool GetCropImageSize(UINT& width, UINT& height);
@@ -727,7 +735,10 @@ public:
 private:
     // UI Handlers
     void OnPaint(HWND hWnd);
-    void HandleCommand(WORD cmd);
+    void HandleCommand(WORD cmd, std::span<const SIZE> customRatios = {});
+    void StartRandomOrderAtCurrentImage();
+    void UpdateSlideshowTimer();
+    bool ReadPlaylist(const std::wstring& path);
     void NavigateImage(int direction, bool allowWrap);
     void UpdateAcceleratorTable();
     void OnContextMenu(HWND hWnd, POINT pt, bool cropMenu = false);

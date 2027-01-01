@@ -769,7 +769,20 @@ void ViewerApp::RotateImage(bool clockwise) {
     if (!GetCurrentImageSize(&imgWidth, &imgHeight)) return;
     m_ctx.rotationAngle += clockwise ? 90 : -90;
     m_ctx.rotationAngle = (m_ctx.rotationAngle % 360 + 360) % 360;
-    if (m_ctx.isCropMode && m_ctx.cropRatio.cx != m_ctx.cropRatio.cy) {
+    auto& fixed = m_ctx.fixedCropSize;
+    if (m_ctx.isCropMode && fixed.cx && fixed.cx != fixed.cy) {
+        UINT width, height;
+        // Keep the requested output size when it fits, otherwise rotate the selection with the image.
+        if (GetCropImageSize(width, height) && width >= static_cast<UINT>(fixed.cy) && height >= static_cast<UINT>(fixed.cx)) {
+            std::swap(fixed.cx, fixed.cy);
+            m_ctx.cropRedoRect.reset();
+            if (HasCrop()) {
+                const auto& r = m_ctx.cropRect;
+                PlaceFixedCrop((r.left + r.right - fixed.cx) / 2, (r.top + r.bottom - fixed.cy) / 2, width, height);
+            }
+        }
+    }
+    else if (m_ctx.isCropMode && !m_ctx.cropOriginalRatio && m_ctx.cropRatio.cx != m_ctx.cropRatio.cy) {
         SIZE ratio = { m_ctx.cropRatio.cy, m_ctx.cropRatio.cx };
         UINT width, height;
         if (GetCropImageSize(width, height)) {
@@ -859,6 +872,7 @@ static LPCWSTR CropHandleCursor(int corner, const D2D1_RECT_F& rect, const D2D1:
 }
 
 LPCWSTR ViewerApp::CropCursorAt(POINT pt) {
+    if (m_ctx.fixedCropSize.cx) return IDC_SIZEALL;
     if (!HasCrop()) return IDC_CROSS;
 
     // Cursor feedback can wait for the next mouse move if image work holds the lock.
@@ -875,6 +889,13 @@ static D2D1_POINT_2F ClampCropPoint(D2D1_POINT_2F point, UINT width, UINT height
         std::clamp(std::round(point.y), 0.0f, static_cast<float>(height)));
 }
 
+void ViewerApp::PlaceFixedCrop(float left, float top, UINT width, UINT height) {
+    const auto size = m_ctx.fixedCropSize;
+    left = std::clamp(std::round(left), 0.0f, static_cast<float>(width - size.cx));
+    top = std::clamp(std::round(top), 0.0f, static_cast<float>(height - size.cy));
+    m_ctx.cropRect = D2D1::RectF(left, top, left + size.cx, top + size.cy);
+}
+
 void ViewerApp::StartCropDrag(POINT pt) {
     UINT width, height;
     if (!GetCropImageSize(width, height)) return;
@@ -889,15 +910,22 @@ void ViewerApp::StartCropDrag(POINT pt) {
     m_ctx.cropAnchor = ClampCropPoint(point, width, height);
     m_ctx.cropDragOffset = {};
 
-    int corner = HitTestCropHandle(pointer, transform);
-    if (corner >= 0) {
+    const auto fixed = m_ctx.fixedCropSize;
+    int corner = fixed.cx ? -1 : HitTestCropHandle(pointer, transform);
+    if (fixed.cx) {
+        const auto& r = m_ctx.cropRect;
+        const bool inside = HasCrop() && point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom;
+        m_ctx.cropDragOffset = inside ? D2D1::Point2F(r.left - point.x, r.top - point.y)
+            : D2D1::Point2F(-fixed.cx / 2.0f, -fixed.cy / 2.0f);
+    }
+    else if (corner >= 0) {
         auto imageCorner = CropCorner(m_ctx.cropRect, corner);
         m_ctx.cropAnchor = CropCorner(m_ctx.cropRect, corner ^ 3);
         m_ctx.cropDragOffset = D2D1::Point2F(imageCorner.x - point.x, imageCorner.y - point.y);
     }
     m_ctx.isSelectingCropRect = true;
     SetCapture(m_ctx.hWnd);
-    SetCursor(LoadCursor(nullptr, CropHandleCursor(corner, m_ctx.cropRect, transform)));
+    SetCursor(LoadCursor(nullptr, fixed.cx ? IDC_SIZEALL : CropHandleCursor(corner, m_ctx.cropRect, transform)));
     UpdateCropDrag(pt);
     InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }
@@ -910,6 +938,10 @@ void ViewerApp::UpdateCropDrag(POINT pt) {
     auto point = inverse.TransformPoint(D2D1::Point2F(static_cast<float>(pt.x), static_cast<float>(pt.y)));
     point.x += m_ctx.cropDragOffset.x;
     point.y += m_ctx.cropDragOffset.y;
+    if (m_ctx.fixedCropSize.cx) {
+        PlaceFixedCrop(point.x, point.y, width, height);
+        return;
+    }
     const auto& anchor = m_ctx.cropAnchor;
     if (m_ctx.cropRatio.cx) {
         const double dx = point.x - anchor.x;
@@ -918,13 +950,15 @@ void ViewerApp::UpdateCropDrag(POINT pt) {
         const double ratioHeight = m_ctx.cropRatio.cy;
         const double availableWidth = dx < 0 ? anchor.x : static_cast<double>(width) - anchor.x;
         const double availableHeight = dy < 0 ? anchor.y : static_cast<double>(height) - anchor.y;
-        const double maxUnits = std::floor(std::min(availableWidth / ratioWidth, availableHeight / ratioHeight));
-        // Project the pointer onto the ratio diagonal and snap to whole ratio units.
-        const double units = std::min(maxUnits, std::round(
+        const double maxUnits = std::min(availableWidth / ratioWidth, availableHeight / ratioHeight);
+        // Original dimensions may be coprime, so only fixed presets snap to whole units.
+        const double projected =
             (std::abs(dx) * ratioWidth + std::abs(dy) * ratioHeight) /
-            (ratioWidth * ratioWidth + ratioHeight * ratioHeight)));
-        point.x = static_cast<float>(anchor.x + std::copysign(units * ratioWidth, dx));
-        point.y = static_cast<float>(anchor.y + std::copysign(units * ratioHeight, dy));
+            (ratioWidth * ratioWidth + ratioHeight * ratioHeight);
+        const double units = m_ctx.cropOriginalRatio ? std::min(maxUnits, projected)
+            : std::min(std::floor(maxUnits), std::round(projected));
+        point.x = static_cast<float>(anchor.x + std::copysign(std::round(units * ratioWidth), dx));
+        point.y = static_cast<float>(anchor.y + std::copysign(std::round(units * ratioHeight), dy));
     }
     else {
         point = ClampCropPoint(point, width, height);
@@ -960,6 +994,7 @@ void ViewerApp::DrawCropOverlay(ID2D1Bitmap* bitmap, D2D1::Matrix3x2F transform,
         auto opposite = toWindow.TransformPoint(CropCorner(crop, 3));
         target->DrawRectangle(D2D1::RectF(std::min(first.x, opposite.x), std::min(first.y, opposite.y),
             std::max(first.x, opposite.x), std::max(first.y, opposite.y)), outline, dpiScale);
+        if (m_ctx.fixedCropSize.cx) return;
         float handleRadius = 3.0f * dpiScale;
         for (int corner = 0; corner < 4; ++corner) {
             auto p = toWindow.TransformPoint(CropCorner(crop, corner));

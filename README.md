@@ -238,8 +238,12 @@ scroll step apply to the current session.
     - Extremely light 20 kb colorpicker: [minimal color picker](https://github.com/deminimis/MinimalColorPicker)
 
 - **Crop Tool**
-  - Press `C` for freeform cropping, or choose a preset under **Edit → Crop Aspect Ratio**. Right-click in crop mode to switch between **Freeform**, **1:1**, **4:3**, **3:4**, **4:5**, **5:4**, **16:9**, and **9:16**.
+  - Press `C` for freeform cropping, or choose **Edit → Crop Aspect Ratio → Original** to keep the image’s proportions. The menu shows the current ratio, such as **Original (3:2)**.
+  - Right-click in crop mode to switch between **Freeform**, **Original**, **1:1**, **3:2**, **4:3**, **4:5**, **7:5**, **16:9**, **3:4**, **5:4**, and **9:16**.
+  - To add up to 16 custom ratios to both menus, add `CustomRatios=3:2,2:3,7:5,21:9,32:9` under `[Crop]` in `MIV-settings.ini`. Reopen the menu to see changes. Invalid entries and equivalent ratios already on the menu are skipped.
   - Changing to a fixed ratio fits it to the center of the current selection.
+  - Choose **Edit → Fixed Crop Size** or right-click in crop mode to select **1920 × 1080**, **512 × 512**, or **1280 × 720**. Drag inside the selection to move it without resizing, or click outside it to center it there. Choose **Freeform** to resize again.
+  - Add up to 16 more pixel sizes with `FixedSizes=800x600,640x480,300x300` under `[Crop]` in `MIV-settings.ini`. Sizes that exceed the image or require preview-only export are disabled. Rotating keeps the requested dimensions when they fit, otherwise the selection rotates with the image.
   - Drag to select an area, or drag a corner handle to resize it at the selected ratio. A magnifier shows the active corner during the drag.
   - Scroll to zoom and Shift-drag to pan while the selection follows the image.
   - `Ctrl+Shift+S` → Export a copy beside the source image and keep the source and selection open.
@@ -432,6 +436,21 @@ Other action names are `Next`, `Prev`, `First`, `Last`, `Prev10`, `Next10`, `Zoo
   - Decoded via embedded `qoi.h`
 
 ---
+
+### Slideshows and playlists
+
+Press **P** to start or stop. On still images, **Space** pauses or resumes the show. On animated images it keeps its frame playback controls. **Ctrl+Up** adds one second and **Ctrl+Down** subtracts one second, down to one second. The View menu shows the active interval. With wrap-around disabled the show stops on the last image.
+
+Choose **Sort By → Random Order** to shuffle the folder once. For a shuffled show starting on a particular image, use `--shuffle` with `--slideshow`. The same order repeats when wrapping is enabled.
+
+```powershell
+.\MinimalImageViewer.exe --slideshow=5 --shuffle ".\photos\first.jpg"
+.\MinimalImageViewer.exe --fullscreen --slideshow=5 --playlist ".\trip.txt"
+```
+
+Use `--playlist PATH` with or without autoplay. Save the list as UTF-8 with one existing image path per line. Paths can be absolute or relative to the list. Blank lines and lines starting with `#` are ignored. Order and repeated entries are preserved unless you add `--shuffle`. Opening another file returns to folder navigation.
+
+Slideshow, shuffle and playlist launches open independent windows and skip automatic settings saves on exit. `--slideshow=N` takes a whole number of seconds from 1 to 2147483.
 
 ### Command-line launch options
 

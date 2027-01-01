@@ -1,5 +1,6 @@
 #include "viewer.h"
 
+#include <random>
 #include <cerrno>
 #include <climits>
 #include <cwchar>
@@ -10,6 +11,9 @@ constexpr wchar_t independentViewerClass[] = L"MinimalImageViewerIndependent";
 constexpr wchar_t launchUsage[] = LR"(MinimalImageViewer.exe [options] [image]
 
 --file PATH             Open an image
+--playlist PATH         Open a UTF-8 list of image paths
+--slideshow=N           Start slideshow with N seconds per image
+--shuffle               Randomize folder or playlist once
 --fullscreen            Start in borderless fullscreen
 --no-context-menu       Hide the viewer's context menu
 --new-instance          Start an independent viewer
@@ -48,6 +52,9 @@ void ShowLaunchMessage(std::wstring_view message, bool isError) {
 struct LaunchOptions {
     std::wstring filePath;
     RECT windowRect{};
+    int slideshowSeconds = 0;
+    bool playlist = false;
+    bool shuffle = false;
     bool hasWindowRect = false;
     bool sizeToImage = false;
     bool fullscreen = false;
@@ -105,6 +112,14 @@ const wchar_t* ParseLaunchOptions(const wchar_t* commandLine, LaunchOptions& opt
             else if (!positionalOnly && arg == L"--fullscreen") options.fullscreen = true;
             else if (!positionalOnly && arg == L"--no-context-menu") options.noContextMenu = true;
             else if (!positionalOnly && arg == L"--new-instance") options.newInstance = true;
+            else if (!positionalOnly && arg == L"--shuffle") options.shuffle = true;
+            else if (!positionalOnly && arg.starts_with(L"--slideshow=")) {
+                const auto seconds = arg.substr(std::wstring_view(L"--slideshow=").size());
+                const long value = wcstol(seconds.data(), nullptr, 10);
+                if (options.slideshowSeconds || seconds.find_first_not_of(L"0123456789") != seconds.npos ||
+                    value < 1 || value > MaxSlideshowSeconds) return L"Use --slideshow=1 through --slideshow=2147483.";
+                options.slideshowSeconds = static_cast<int>(value);
+            }
             else if (!positionalOnly && arg == L"--help") options.help = true;
             else if (!positionalOnly && (arg.starts_with(rectPrefix) || arg.starts_with(positionPrefix))) {
                 if (options.hasWindowRect) return L"Choose one window placement option.";
@@ -117,9 +132,10 @@ const wchar_t* ParseLaunchOptions(const wchar_t* commandLine, LaunchOptions& opt
                 options.hasWindowRect = true;
             }
             else {
-                if (!positionalOnly && arg == L"--file") {
+                if (!positionalOnly && (arg == L"--file" || arg == L"--playlist")) {
+                    options.playlist = arg == L"--playlist";
                     if (++i == argc || std::wstring_view(argv[i]).starts_with(L"--")) {
-                        return L"--file requires a path.";
+                        return L"--file or --playlist requires a path.";
                     }
                 }
                 else if (!positionalOnly && arg.starts_with(L"--")) return L"Unknown command-line option.";
@@ -129,6 +145,8 @@ const wchar_t* ParseLaunchOptions(const wchar_t* commandLine, LaunchOptions& opt
         }
     }
 
+    if ((options.slideshowSeconds || options.shuffle) && options.filePath.empty() && !options.help)
+        return L"Specify an image or --playlist PATH.";
     if (options.fullscreen && options.hasWindowRect) return L"Choose fullscreen or a window placement option.";
     if (options.sizeToImage && options.filePath.empty()) return L"--window-position requires an image path.";
     if (!options.filePath.empty() && !options.help) {
@@ -198,7 +216,12 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
         ShowLaunchMessage(launchUsage, false);
         return 0;
     }
-    m_ctx.independentLaunch = launch.newInstance || launch.fullscreen || launch.noContextMenu || launch.hasWindowRect;
+    if (launch.playlist && !ReadPlaylist(launch.filePath)) {
+        ShowLaunchMessage(L"Could not read playlist. Use UTF-8 and one valid image path per line.", true);
+        return 1;
+    }
+    m_ctx.independentLaunch = launch.playlist || launch.shuffle || launch.slideshowSeconds ||
+        launch.newInstance || launch.fullscreen || launch.noContextMenu || launch.hasWindowRect;
     m_ctx.hideContextMenu = launch.noContextMenu;
     m_ctx.hInst = hInstance;
 
@@ -358,7 +381,23 @@ int ViewerApp::Run(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     }
 
     if (!launch.filePath.empty()) {
-        LoadImageFromFile(launch.filePath);
+        if (launch.playlist) {
+            if (launch.shuffle) {
+                LARGE_INTEGER seed{};
+                QueryPerformanceCounter(&seed);
+                std::shuffle(m_ctx.imageFiles.begin(), m_ctx.imageFiles.end(), std::minstd_rand(seed.LowPart));
+            }
+            m_ctx.playlistActive = true;
+            LoadImageAtIndex(0);
+        }
+        else {
+            if (launch.shuffle) m_ctx.currentSortCriteria = SortCriteria::Random;
+            LoadImageFromFile(launch.filePath);
+        }
+        if (launch.slideshowSeconds) {
+            m_ctx.slideshowIntervalSeconds = launch.slideshowSeconds;
+            HandleCommand(IDM_SLIDESHOW);
+        }
         if (launch.sizeToImage) {
             m_ctx.startupImagePosition = { launch.windowRect.left, launch.windowRect.top };
             m_ctx.startupSizeSequence = m_ctx.loadSequenceId;

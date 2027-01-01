@@ -362,6 +362,7 @@ void ViewerApp::HandlePaste() {
     m_ctx.wicConverter = source;
     m_ctx.wicConverterOriginal = std::move(source);
     m_ctx.imageFiles.clear();
+    m_ctx.playlistActive = false;
     m_ctx.currentImageIndex = -1;
     m_ctx.currentDirectory.clear();
     m_ctx.loadingFilePath = L"Clipboard Image";

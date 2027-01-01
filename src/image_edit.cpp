@@ -933,9 +933,12 @@ ExportSnapshot ViewerApp::CaptureExportSnapshot(const WICRect* crop) {
             r.Height = std::min(static_cast<INT>(sourceHeight),
                 static_cast<INT>(std::ceil((crop->Y + crop->Height) * sy))) - r.Y;
             if (m_ctx.cropRatio.cx) {
-                const INT units = std::min(r.Width / m_ctx.cropRatio.cx, r.Height / m_ctx.cropRatio.cy);
-                if (units < 1) { snapshot.source.Reset(); return snapshot; }
-                const INT w = units * m_ctx.cropRatio.cx, h = units * m_ctx.cropRatio.cy;
+                double units = std::min(static_cast<double>(r.Width) / m_ctx.cropRatio.cx,
+                    static_cast<double>(r.Height) / m_ctx.cropRatio.cy);
+                if (!m_ctx.cropOriginalRatio) units = std::floor(units);
+                const INT w = static_cast<INT>(std::round(units * m_ctx.cropRatio.cx));
+                const INT h = static_cast<INT>(std::round(units * m_ctx.cropRatio.cy));
+                if (!w || !h) { snapshot.source.Reset(); return snapshot; }
                 r.X += (r.Width - w) / 2; r.Y += (r.Height - h) / 2;
                 r.Width = w; r.Height = h;
             }
@@ -1092,8 +1095,13 @@ void ViewerApp::OnIoReady(bool recovery) {
             if (current && m_ctx.isAutoRefresh && !m_ctx.isLoading && !m_ctx.ioBusy[2] && result.path == m_ctx.loadingFilePath && result.changed &&
                 CompareFileTime(&result.writeTime, &m_ctx.lastWriteTime) > 0) {
                 m_ctx.preserveView = true;
-                m_ctx.imageFiles.clear();
-                LoadImageFromFile(result.path);
+                if (m_ctx.playlistActive && m_ctx.currentImageIndex >= 0) {
+                    LoadImageAtIndex(m_ctx.currentImageIndex);
+                }
+                else {
+                    m_ctx.imageFiles.clear();
+                    LoadImageFromFile(result.path);
+                }
             }
         } else {
             if (FAILED(result.hr)) {

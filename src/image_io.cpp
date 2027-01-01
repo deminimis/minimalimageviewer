@@ -486,6 +486,31 @@ static bool IsImageFile(const wchar_t* filePath) {
         L"*.tga;*.psd;*.ppm;*.pgm;*.pnm") == TRUE;
 }
 
+bool ViewerApp::ReadPlaylist(const std::wstring& path) {
+    wil::unique_file input(_wfsopen(path.c_str(), L"rt, ccs=UTF-8", _SH_DENYWR));
+    if (!input) return false;
+    wchar_t folder[MAX_PATH];
+    wcscpy_s(folder, path.c_str());
+    PathRemoveFileSpecW(folder);
+    wchar_t line[MAX_PATH + 4];
+    while (fgetws(line, ARRAYSIZE(line), input.get())) {
+        std::wstring_view entry(line);
+        const auto first = entry.find_first_not_of(L" \t\r\n");
+        if (first == entry.npos || entry[first] == L'#') continue;
+        entry = entry.substr(first, entry.find_last_not_of(L" \t\r\n") - first + 1);
+        if (entry.size() >= 2 && entry.front() == L'"' && entry.back() == L'"')
+            entry = entry.substr(1, entry.size() - 2);
+        if (entry.empty() || entry.size() >= MAX_PATH) return false;
+        wchar_t absolute[MAX_PATH];
+        line[entry.data() - line + entry.size()] = 0;
+        if (!PathCombineW(absolute, folder, entry.data()) || !IsImageFile(absolute)) return false;
+        const DWORD attributes = GetFileAttributesW(absolute);
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+        m_ctx.imageFiles.emplace_back(absolute);
+    }
+    return feof(input.get()) && !ferror(input.get()) && !m_ctx.imageFiles.empty();
+}
+
 bool ViewerApp::IsSequenceValid(int seqId) {
     return m_ctx.loadSequenceId == seqId;
 }
@@ -546,7 +571,11 @@ void ViewerApp::LoadImageFromFile(const std::wstring& filePath, bool startAtEnd,
         wchar_t folder[MAX_PATH] = { 0 };
         wcscpy_s(folder, MAX_PATH, filePath.c_str());
         PathRemoveFileSpecW(folder);
-        if (m_ctx.currentDirectory != folder) {
+        if (m_ctx.playlistActive && navigationIndex >= 0) {
+            m_ctx.currentDirectory = folder;
+        }
+        else if (m_ctx.playlistActive || m_ctx.currentDirectory != folder) {
+            m_ctx.playlistActive = false;
             m_ctx.imageFiles.clear();
             m_ctx.currentImageIndex = -1;
             m_ctx.currentDirectory = folder;
@@ -1497,6 +1526,7 @@ void ViewerApp::OnDirReady(int scanId) {
         });
         m_ctx.currentImageIndex = it == m_ctx.imageFiles.end() ? -1 :
             static_cast<int>(std::distance(m_ctx.imageFiles.begin(), it));
+        StartRandomOrderAtCurrentImage();
     }
     if (m_ctx.showImageCounter) InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
 }

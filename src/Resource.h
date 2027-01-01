@@ -62,7 +62,8 @@
 #define IDM_TOGGLE_ZOOM             1087
 #define IDM_REDO                    1088
 #define IDM_BORDERLESS              1089
-#define IDM_CROP_RATIO_FIRST        1090 // 1090-1097 reserved for crop ratios
+#define IDM_CROP_RATIO_FIRST        1120 // 1120-1146 reserved for built-in and custom crop ratios
+#define IDM_CROP_SIZE_FIRST         1150 // 1150-1168 reserved for fixed crop sizes
 #define IDM_SHOW_TOOLBAR            1098
 #define IDM_IMAGE_DETAILS           1099
 #define IDM_FIRST_IMG               1100

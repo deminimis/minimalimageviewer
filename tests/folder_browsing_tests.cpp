@@ -92,6 +92,27 @@ int wmain() {
     Check(ctx.loadSequenceId == loadSequence && !ctx.isLoading &&
         ctx.rotationAngle == 90 && ctx.isFlippedHorizontal, "sort preserves image state");
 
+    ctx.currentSortCriteria = SortCriteria::Random;
+    ctx.currentImageIndex = 2;
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SLIDESHOW, 0);
+    Check(ctx.currentImageIndex == 0, "random slideshow starts at current image");
+    expect(ctx.imageFiles, { 1, 2, 0 });
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SLIDESHOW, 0);
+    ctx.currentSortCriteria = SortCriteria::ByName;
+    std::swap(ctx.imageFiles.front(), ctx.imageFiles.back());
+    ctx.wrapAroundNavigation = false;
+    ctx.currentImageIndex = 2;
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_SLIDESHOW, 0);
+    Check(ctx.isSlideshowActive, "start slideshow");
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_PLAY_PAUSE, 0);
+    app.WndProc(ctx.hWnd, WM_TIMER, SLIDESHOW_TIMER_ID, 0);
+    Check(ctx.slideshowPaused && ctx.isSlideshowActive, "paused slideshow ignores queued tick");
+    app.WndProc(ctx.hWnd, WM_COMMAND, IDM_PLAY_PAUSE, 0);
+    Check(!ctx.slideshowPaused, "resume slideshow");
+    app.WndProc(ctx.hWnd, WM_TIMER, SLIDESHOW_TIMER_ID, 0);
+    Check(!ctx.isSlideshowActive && ctx.currentImageIndex == 2 &&
+        ctx.loadSequenceId == loadSequence, "stop at last image without wrapping");
+
     app.StartDirectoryScan();
     app.InvalidateImageLoad();
     while (ctx.activeBackgroundThreads) Sleep(1);

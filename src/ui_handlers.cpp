@@ -2,6 +2,7 @@
 #include "exif_utils.h"
 #include <string>
 #include <string_view>
+#include <numeric>
 #include <stdio.h>
 #include <commctrl.h>
 
@@ -69,16 +70,73 @@ static constexpr struct {
     SIZE ratio;
 } CropRatios[] = {
     { nullptr, { 0, 0 } },
+    { nullptr, { 0, 0 } }, // Original
     { L"1:1", { 1, 1 } },
+    { L"3:2", { 3, 2 } },
     { L"4:3", { 4, 3 } },
-    { L"3:4", { 3, 4 } },
     { L"4:5", { 4, 5 } },
-    { L"5:4", { 5, 4 } },
+    { L"7:5", { 7, 5 } },
     { L"16:9", { 16, 9 } },
+    { L"3:4", { 3, 4 } },
+    { L"5:4", { 5, 4 } },
     { L"9:16", { 9, 16 } },
 };
 
-static SIZE CropRatioInSource(SIZE ratio, int rotation) {
+static constexpr UINT OriginalRatioIndex = 1;
+
+static SIZE ReducedRatio(SIZE ratio) {
+    const LONG divisor = std::gcd(ratio.cx, ratio.cy);
+    return { ratio.cx / divisor, ratio.cy / divisor };
+}
+
+static UINT ReadCropPairs(const wchar_t* path, std::span<SIZE> pairs, bool fixed) {
+    UINT count = 0;
+    if (fixed) {
+        pairs[count++] = { 1920, 1080 };
+        pairs[count++] = { 512, 512 };
+        pairs[count++] = { 1280, 720 };
+    }
+    wchar_t list[512];
+    const DWORD length = GetPrivateProfileStringW(L"Crop", fixed ? L"FixedSizes" : L"CustomRatios",
+        L"", list, ARRAYSIZE(list), path);
+    // Don't treat a truncated final entry as a different ratio.
+    if (length == ARRAYSIZE(list) - 1) {
+        wchar_t* last = wcsrchr(list, L',');
+        if (!last) return count;
+        *last = 0;
+    }
+    wchar_t* context = nullptr;
+    for (auto item = wcstok_s(list, L",", &context); item && count < pairs.size();
+         item = wcstok_s(nullptr, L",", &context)) {
+        auto number = [&]() -> LONG {
+            item += wcsspn(item, L" \t");
+            if (*item < L'0' || *item > L'9') return 0;
+            const auto value = wcstoul(item, &item, 10);
+            item += wcsspn(item, L" \t");
+            return value <= LONG_MAX ? static_cast<LONG>(value) : 0;
+        };
+        const LONG x = number();
+        if (!x || !*item || !wcschr(fixed ? L"xX×" : L":", *item)) continue;
+        ++item;
+        const LONG y = number();
+        if (!y || *item) continue;
+        const SIZE pair{ x, y };
+        const SIZE key = fixed ? pair : ReducedRatio(pair);
+        auto matches = [&](SIZE r) { return r.cx == key.cx && r.cy == key.cy; };
+        bool duplicate = false;
+        if (!fixed) for (const auto& preset : CropRatios) duplicate |= matches(preset.ratio);
+        for (SIZE r : pairs.first(count)) duplicate |= matches(fixed ? r : ReducedRatio(r));
+        if (!duplicate) pairs[count++] = pair;
+    }
+    return count;
+}
+
+static SIZE CropRatioAt(UINT index, std::span<const SIZE> customRatios) {
+    return index < ARRAYSIZE(CropRatios) ? CropRatios[index].ratio
+        : ReducedRatio(customRatios[index - ARRAYSIZE(CropRatios)]);
+}
+
+static SIZE SwapRatioIfRotated(SIZE ratio, int rotation) {
     if (rotation % 180 != 0) std::swap(ratio.cx, ratio.cy);
     return ratio;
 }
@@ -117,6 +175,27 @@ void ViewerApp::OnPaint(HWND hWnd) {
     EndPaint(hWnd, &ps);
 }
 
+void ViewerApp::StartRandomOrderAtCurrentImage() {
+    if (m_ctx.isSlideshowActive && !m_ctx.playlistActive && !m_ctx.isLoading &&
+        !m_ctx.directoryScanPending && m_ctx.currentSortCriteria == SortCriteria::Random &&
+        m_ctx.currentImageIndex > 0) {
+        std::swap(m_ctx.imageFiles.front(), m_ctx.imageFiles[m_ctx.currentImageIndex]);
+        m_ctx.currentImageIndex = 0;
+        if (m_ctx.showImageCounter) InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
+    }
+}
+
+void ViewerApp::UpdateSlideshowTimer() {
+    if (!m_ctx.isSlideshowActive || m_ctx.slideshowPaused) {
+        KillTimer(m_ctx.hWnd, SLIDESHOW_TIMER_ID);
+        return;
+    }
+    auto& seconds = m_ctx.slideshowIntervalSeconds;
+    seconds = std::clamp(seconds, 1, MaxSlideshowSeconds);
+    if (!SetTimer(m_ctx.hWnd, SLIDESHOW_TIMER_ID, seconds * 1000, nullptr))
+        m_ctx.isSlideshowActive = false;
+}
+
 void ViewerApp::NavigateImage(int direction, bool allowWrap) {
     if (m_ctx.imageFiles.empty() || m_ctx.currentImageIndex == -1) {
         return;
@@ -149,10 +228,10 @@ void ViewerApp::SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating)
             availableWidth = std::min(availableWidth, static_cast<float>(width));
             availableHeight = std::min(availableHeight, static_cast<float>(height));
         }
-        const float units = std::max(1.0f, std::floor(std::min(
-            availableWidth / ratioWidth, availableHeight / ratioHeight)));
-        const float cropWidth = units * ratioWidth;
-        const float cropHeight = units * ratioHeight;
+        float units = std::min(availableWidth / ratioWidth, availableHeight / ratioHeight);
+        if (!m_ctx.cropOriginalRatio) units = std::max(1.0f, std::floor(units));
+        const float cropWidth = std::max(1.0f, std::round(units * ratioWidth));
+        const float cropHeight = std::max(1.0f, std::round(units * ratioHeight));
         const float left = std::clamp(std::round((rect.left + rect.right - cropWidth) / 2), 0.0f, width - cropWidth);
         const float top = std::clamp(std::round((rect.top + rect.bottom - cropHeight) / 2), 0.0f, height - cropHeight);
         rect = D2D1::RectF(left, top, left + cropWidth, top + cropHeight);
@@ -161,18 +240,24 @@ void ViewerApp::SetCropRatio(SIZE ratio, UINT width, UINT height, bool rotating)
     m_ctx.cropRedoRect.reset();
 }
 
-void ViewerApp::HandleCommand(WORD cmd) {
+void ViewerApp::HandleCommand(WORD cmd, std::span<const SIZE> customRatios) {
     if (m_ctx.isSelectingZoom) {
         ReleaseCapture();
         if (cmd == IDM_EXIT) return;
     }
-    if (cmd >= IDM_CROP_RATIO_FIRST && cmd < IDM_CROP_RATIO_FIRST + ARRAYSIZE(CropRatios)) {
+    if (cmd >= IDM_CROP_RATIO_FIRST && cmd < IDM_CROP_RATIO_FIRST + ARRAYSIZE(CropRatios) + customRatios.size()) {
         UINT width, height;
         if (m_ctx.isLoading || m_ctx.isSelectingCropRect || !GetCropImageSize(width, height)) return;
-        const auto ratio = CropRatioInSource(CropRatios[cmd - IDM_CROP_RATIO_FIRST].ratio, m_ctx.rotationAngle);
+        const UINT index = cmd - IDM_CROP_RATIO_FIRST;
+        const bool original = index == OriginalRatioIndex;
+        const auto ratio = original ? SIZE{ static_cast<LONG>(width), static_cast<LONG>(height) }
+            : SwapRatioIfRotated(CropRatioAt(index, customRatios), m_ctx.rotationAngle);
         if (width < static_cast<UINT>(ratio.cx) || height < static_cast<UINT>(ratio.cy)) return;
-        if (m_ctx.isCropMode && ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy) return;
+        if (m_ctx.isCropMode && !m_ctx.fixedCropSize.cx && original == m_ctx.cropOriginalRatio &&
+            ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy) return;
 
+        m_ctx.fixedCropSize = {};
+        m_ctx.cropOriginalRatio = original;
         SetCropRatio(ratio, width, height, false);
         m_ctx.isCropMode = true;
         SetCursor(LoadCursor(nullptr, IDC_CROSS));
@@ -184,6 +269,10 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_OPEN:          OpenFileAction(); break;
     case IDM_REFRESH:
         if (!m_ctx.imageFiles.empty() && m_ctx.currentImageIndex != -1) {
+            if (m_ctx.playlistActive) {
+                LoadImageAtIndex(m_ctx.currentImageIndex);
+                break;
+            }
             std::wstring currentFile = m_ctx.ImagePath(m_ctx.currentImageIndex);
             m_ctx.imageFiles.clear(); // force rescan 
             LoadImageFromFile(currentFile);
@@ -287,6 +376,8 @@ void ViewerApp::HandleCommand(WORD cmd) {
         if (!m_ctx.isCropMode && !GetCropImageSize(width, height)) break;
         ClearCrop();
         m_ctx.cropRatio = {};
+        m_ctx.fixedCropSize = {};
+        m_ctx.cropOriginalRatio = false;
         m_ctx.isCropMode = !m_ctx.isCropMode;
         SetCursor(LoadCursor(nullptr, m_ctx.isCropMode ? IDC_CROSS : IDC_ARROW));
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
@@ -309,12 +400,9 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_IMAGE_DETAILS: ShowImageDetails(); break;
     case IDM_SLIDESHOW:
         m_ctx.isSlideshowActive = !m_ctx.isSlideshowActive;
-        if (m_ctx.isSlideshowActive) {
-            SetTimer(m_ctx.hWnd, SLIDESHOW_TIMER_ID, std::max(1, m_ctx.slideshowIntervalSeconds) * 1000, nullptr);
-        }
-        else {
-            KillTimer(m_ctx.hWnd, SLIDESHOW_TIMER_ID);
-        }
+        m_ctx.slideshowPaused = false;
+        StartRandomOrderAtCurrentImage();
+        UpdateSlideshowTimer();
         break;
     case IDM_PREFERENCES:   OpenPreferencesDialog(); break;
     case IDM_KEYBINDINGS:   OpenKeybindingsDialog(); break;
@@ -352,6 +440,11 @@ void ViewerApp::HandleCommand(WORD cmd) {
         InvalidateRect(m_ctx.hWnd, nullptr, FALSE);
         break;
     case IDM_PLAY_PAUSE:
+        if (m_ctx.isSlideshowActive && !m_ctx.isLoading && m_ctx.animationFrameDelays.size() <= 1) {
+            m_ctx.slideshowPaused = !m_ctx.slideshowPaused;
+            UpdateSlideshowTimer();
+            break;
+        }
         if (m_ctx.animationFrameDelays.size() > 1) {
             if (!m_ctx.isAnimationPaused) {
                 m_ctx.isAnimationPaused = true;
@@ -409,6 +502,7 @@ void ViewerApp::HandleCommand(WORD cmd) {
     case IDM_SORT_BY_EXTENSION_DESC:
     case IDM_SORT_BY_RANDOM:
     {
+        if (m_ctx.playlistActive) break;
         m_ctx.isSortAscending = cmd == IDM_SORT_BY_NAME_ASC || cmd == IDM_SORT_BY_DATE_ASC ||
             cmd == IDM_SORT_BY_SIZE_ASC || cmd == IDM_SORT_BY_CREATED_ASC || cmd == IDM_SORT_BY_EXTENSION_ASC ||
             cmd == IDM_SORT_BY_RANDOM;
@@ -440,29 +534,83 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
         AppendMenuW(menu, flags, id, label.c_str());
         };
 
+    SIZE custom[16];
+    const std::span<const SIZE> customRatios(custom, ReadCropPairs(m_ctx.settingsPath.c_str(), custom, false));
+    SIZE sizes[19];
+    const UINT sizeCount = ReadCropPairs(m_ctx.settingsPath.c_str(), sizes, true);
+    UINT width = 0, height = 0;
+    const bool canCrop = !m_ctx.isLoading && !m_ctx.isSelectingCropRect && GetCropImageSize(width, height);
+    auto fits = [&](SIZE size) {
+        return canCrop && !(m_ctx.isDownscaled && !m_ctx.wicStream) &&
+            width >= static_cast<UINT>(size.cx) && height >= static_cast<UINT>(size.cy);
+    };
+    auto addFixedSizes = [&](HMENU menu) {
+        HMENU submenu = CreatePopupMenu();
+        for (UINT i = 0; i < sizeCount; ++i) {
+            const SIZE size = SwapRatioIfRotated(sizes[i], m_ctx.rotationAngle);
+            const bool selected = m_ctx.isCropMode && size.cx == m_ctx.fixedCropSize.cx && size.cy == m_ctx.fixedCropSize.cy;
+            wchar_t label[40];
+            swprintf_s(label, L"%ld × %ld", sizes[i].cx, sizes[i].cy);
+            AppendMenuW(submenu, MF_STRING | (fits(size) ? MF_ENABLED : MF_GRAYED) | (selected ? MF_CHECKED : 0),
+                IDM_CROP_SIZE_FIRST + i, label);
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), Tr(StrId::FixedCropSize));
+    };
     auto addCropRatios = [&](HMENU menu) {
-        UINT width, height;
-        const bool canCrop = !m_ctx.isLoading && !m_ctx.isSelectingCropRect && GetCropImageSize(width, height);
-        for (UINT i = 0; i < ARRAYSIZE(CropRatios); ++i) {
-            const auto& preset = CropRatios[i];
-            const auto ratio = CropRatioInSource(preset.ratio, m_ctx.rotationAngle);
+        for (UINT i = 0; i < ARRAYSIZE(CropRatios) + customRatios.size(); ++i) {
+            const auto ratio = SwapRatioIfRotated(CropRatioAt(i, customRatios), m_ctx.rotationAngle);
+            const bool original = i == OriginalRatioIndex;
+            const wchar_t* label;
+            wchar_t buffer[96];
+            if (i >= ARRAYSIZE(CropRatios)) {
+                const SIZE display = customRatios[i - ARRAYSIZE(CropRatios)];
+                swprintf_s(buffer, L"%ld:%ld", display.cx, display.cy);
+                label = buffer;
+            }
+            else if (original) {
+                label = Tr(StrId::CropOriginal);
+                if (canCrop) {
+                    const UINT divisor = std::gcd(width, height);
+                    const SIZE display = SwapRatioIfRotated(
+                        { static_cast<LONG>(width / divisor), static_cast<LONG>(height / divisor) }, m_ctx.rotationAngle);
+                    swprintf_s(buffer, L"%s (%ld:%ld)", label, display.cx, display.cy);
+                    label = buffer;
+                }
+            }
+            else label = i ? CropRatios[i].label : Tr(StrId::CropFreeform);
             const bool enabled = canCrop && width >= static_cast<UINT>(ratio.cx) && height >= static_cast<UINT>(ratio.cy);
             const bool selected = m_ctx.isCropMode
-                ? ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy
+                ? !m_ctx.fixedCropSize.cx && (m_ctx.cropOriginalRatio ? original : !original && ratio.cx == m_ctx.cropRatio.cx && ratio.cy == m_ctx.cropRatio.cy)
                 : i == 0;
             AppendMenuW(menu, MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED) | (selected ? MF_CHECKED : MF_UNCHECKED),
-                IDM_CROP_RATIO_FIRST + i, preset.label ? preset.label : Tr(StrId::CropFreeform));
+                IDM_CROP_RATIO_FIRST + i, label);
         }
     };
 
     auto showMenu = [&] {
         const int cmd = TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hWnd, nullptr);
         DestroyMenu(hMenu);
-        if (cmd > 0) HandleCommand(static_cast<WORD>(cmd));
+        if (cmd >= IDM_CROP_SIZE_FIRST && static_cast<UINT>(cmd - IDM_CROP_SIZE_FIRST) < sizeCount) {
+            const SIZE size = SwapRatioIfRotated(sizes[cmd - IDM_CROP_SIZE_FIRST], m_ctx.rotationAngle);
+            if (m_ctx.isSelectingCropRect || !GetCropImageSize(width, height) || !fits(size)) return;
+            if (m_ctx.isSelectingZoom) ReleaseCapture();
+            const auto& rect = m_ctx.cropRect;
+            const float cx = HasCrop() ? (rect.left + rect.right) / 2 : width / 2.0f;
+            const float cy = HasCrop() ? (rect.top + rect.bottom) / 2 : height / 2.0f;
+            m_ctx.cropRatio = {};
+            m_ctx.cropOriginalRatio = false;
+            m_ctx.fixedCropSize = size;
+            m_ctx.cropRedoRect.reset();
+            m_ctx.isCropMode = true;
+            PlaceFixedCrop(cx - size.cx / 2.0f, cy - size.cy / 2.0f, width, height);
+            InvalidateRect(hWnd, nullptr, FALSE);
+        }
+        else if (cmd > 0) HandleCommand(static_cast<WORD>(cmd), customRatios);
     };
 
     if (cropMenu) {
         addCropRatios(hMenu);
+        addFixedSizes(hMenu);
         AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
         addAction(hMenu, IDM_SAVE_AS, Act_SaveAs, Tr(StrId::SaveAs),
             HasCrop() && !m_ctx.isSelectingCropRect ? MF_STRING : MF_STRING | MF_GRAYED);
@@ -502,7 +650,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     addSortItem(IDM_SORT_BY_EXTENSION_ASC, Act_SortExtensionAsc, SortCriteria::ByExtension, true, Tr(StrId::SortExtensionAsc));
     addSortItem(IDM_SORT_BY_EXTENSION_DESC, Act_SortExtensionDesc, SortCriteria::ByExtension, false, Tr(StrId::SortExtensionDesc));
     addSortItem(IDM_SORT_BY_RANDOM, Act_SortRandom, SortCriteria::Random, true, Tr(StrId::SortRandom));
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hSortMenu, Tr(StrId::SortBy));
+    AppendMenuW(hMenu, MF_POPUP | (m_ctx.playlistActive ? MF_GRAYED : 0), (UINT_PTR)hSortMenu, Tr(StrId::SortBy));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     HMENU hEditMenu = CreatePopupMenu();
@@ -513,6 +661,7 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     HMENU hCropRatioMenu = CreatePopupMenu();
     addCropRatios(hCropRatioMenu);
     AppendMenuW(hEditMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hCropRatioMenu), Tr(StrId::CropAspectRatio));
+    addFixedSizes(hEditMenu);
     addAction(hEditMenu, IDM_RESIZE, Act_Resize, Tr(StrId::ResizeImage));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hEditMenu, Tr(StrId::Edit));
 
@@ -547,7 +696,12 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     const bool hasWindowFrame = (GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
     AppendMenuW(hViewMenu, MF_STRING | (hasWindowFrame ? MF_ENABLED : MF_GRAYED) |
         (m_ctx.borderless ? MF_CHECKED : MF_UNCHECKED), IDM_BORDERLESS, Tr(StrId::Borderless));
-    addAction(hViewMenu, IDM_SLIDESHOW, Act_Slideshow, Tr(StrId::ToggleSlideshow));
+    std::wstring slideshow = Tr(StrId::ToggleSlideshow);
+    if (m_ctx.isSlideshowActive) {
+        slideshow += L" (" + std::to_wstring(m_ctx.slideshowIntervalSeconds) + L" s)";
+        if (m_ctx.slideshowPaused) slideshow += L" ⏸";
+    }
+    addAction(hViewMenu, IDM_SLIDESHOW, Act_Slideshow, slideshow.c_str());
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hViewMenu, Tr(StrId::View));
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -706,8 +860,13 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
             }
         }
         else if (wParam == SLIDESHOW_TIMER_ID) {
-            if (m_ctx.isSlideshowActive) {
-                NavigateImage(1, true);
+            if (m_ctx.isSlideshowActive && !m_ctx.slideshowPaused &&
+                !m_ctx.isLoading && !m_ctx.directoryScanPending) {
+                if (m_ctx.currentImageIndex < 0 || m_ctx.imageFiles.size() < 2 ||
+                    (!m_ctx.wrapAroundNavigation &&
+                        m_ctx.currentImageIndex + 1 >= static_cast<int>(m_ctx.imageFiles.size())))
+                    HandleCommand(IDM_SLIDESHOW);
+                else NavigateImage(1, m_ctx.wrapAroundNavigation);
             }
         }
         else if (wParam == PASTE_RETRY_TIMER_ID && m_ctx.pasteRetryUntil) {
@@ -812,6 +971,13 @@ LRESULT ViewerApp::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam
         break;
     }
     case WM_KEYDOWN:
+        if (m_ctx.isSlideshowActive && (wParam == VK_UP || wParam == VK_DOWN) &&
+            GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) >= 0) {
+            auto& seconds = m_ctx.slideshowIntervalSeconds;
+            seconds = std::clamp(seconds + (wParam == VK_UP ? 1 : -1), 1, MaxSlideshowSeconds);
+            UpdateSlideshowTimer();
+            return 0;
+        }
         if (m_ctx.isSelectingZoom && wParam == VK_ESCAPE) {
             ReleaseCapture();
             return 0;
