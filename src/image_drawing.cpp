@@ -82,6 +82,10 @@ void ViewerApp::CreateDeviceResources() {
             hr = dxgiFactory->CreateSwapChainForHwnd(d3dDevice.Get(), m_ctx.hWnd, &swapDesc, nullptr, nullptr, &m_ctx.swapChain);
             if (FAILED(hr)) return hr;
 
+            // Leave Alt+Enter to the viewer's accelerators (Image Details by default).
+            hr = dxgiFactory->MakeWindowAssociation(m_ctx.hWnd, DXGI_MWA_NO_ALT_ENTER);
+            if (FAILED(hr)) return hr;
+
             ComPtr<IDXGISurface> backBuffer;
             hr = m_ctx.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
             if (FAILED(hr)) return hr;
