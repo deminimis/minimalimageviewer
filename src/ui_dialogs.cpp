@@ -495,22 +495,25 @@ std::wstring ViewerApp::GetHotkeyString(WORD hk) {
     return str;
 }
 
-static const wchar_t* ActionNames[] = {
-    L"Next Image", L"Previous Image", L"Zoom In", L"Zoom Out", L"Fit to Window", L"Actual Size",
-    L"Fullscreen", L"Rotate Clockwise", L"Rotate Counter-Clockwise", L"Flip", L"Crop", L"Custom Zoom", L"Exit",
-    L"Open File", L"Refresh", L"Copy File", L"Paste", L"Save", L"Save As", L"Delete Image", L"Clear Crop Selection",
-    L"Restore Crop Selection",
-    L"Center Image", L"Toggle OSD", L"Play/Pause Animation", L"Resume Animation",
-    L"Next Frame", L"Previous Frame", L"First Frame", L"Open Context Menu", L"Toggle Slideshow",
-    L"Resize Image", L"Preferences", L"Sort by Name (Ascending)", L"Sort by Name (Descending)",
-    L"Sort by Date (Ascending)", L"Sort by Date (Descending)", L"Sort by Size (Ascending)",
-    L"Sort by Size (Descending)", L"Toggle Fit / Actual Size", L"Image Details",
-    L"First Image", L"Last Image", L"Previous 10 Images", L"Next 10 Images", L"Rename Image",
-    L"Copy Full Path as Text", L"Copy Filename", L"Copy Folder Path", L"Open in External Editor",
-    L"Sort by Date Created (Ascending)", L"Sort by Date Created (Descending)",
-    L"Sort by Extension (Ascending)", L"Sort by Extension (Descending)", L"Random Order"
+// Keep the order of ActionID. Resolve the language when each dialog opens.
+static constexpr StrId ActionNames[] = {
+    StrId::NextImage, StrId::PrevImage, StrId::ZoomIn, StrId::ZoomOut, StrId::FitToWindow, StrId::ActualSize,
+    StrId::FullScreen, StrId::RotateCW, StrId::RotateCCW, StrId::Flip, StrId::Crop, StrId::CustomZoom, StrId::Exit,
+    StrId::OpenImage, StrId::Refresh, StrId::ShortcutCopyFile, StrId::Paste, StrId::Save, StrId::SaveAs, StrId::DeleteImage,
+    StrId::ClearCrop, StrId::RestoreCrop, StrId::CenterImage, StrId::ToggleOsd, StrId::PlayPause, StrId::ResumeAnimation,
+    StrId::NextFrame, StrId::PreviousFrame, StrId::FirstFrame, StrId::ContextMenu, StrId::ToggleSlideshow,
+    StrId::ResizeImage, StrId::PreferencesTitle, StrId::SortNameAsc, StrId::SortNameDesc, StrId::SortDateAsc,
+    StrId::SortDateDesc, StrId::SortSizeAsc, StrId::SortSizeDesc, StrId::ShortcutToggleZoom, StrId::ImageDetails,
+    StrId::FirstImage, StrId::LastImage, StrId::Prev10Images, StrId::Next10Images, StrId::RenameImage,
+    StrId::ShortcutCopyPath, StrId::CopyFilename, StrId::CopyFolder, StrId::ExternalEditor,
+    StrId::SortCreatedAsc, StrId::SortCreatedDesc, StrId::SortExtensionAsc, StrId::SortExtensionDesc, StrId::SortRandom
 };
 static_assert(ARRAYSIZE(ActionNames) == Act_Count);
+
+static void SetShortcutLabels(HWND dlg) {
+    SetDlgItemTextW(dlg, IDC_SHORTCUT_ACTION_LABEL, Tr(StrId::ShortcutAction));
+    SetDlgItemTextW(dlg, IDC_SHORTCUT_KEY_LABEL, Tr(StrId::ShortcutKey));
+}
 
 void ViewerApp::ShowShortcutHelp(HWND owner) {
     DialogBoxParamW(m_ctx.hInst, MAKEINTRESOURCEW(IDD_SHORTCUT_HELP), owner, ShortcutHelpProc, (LPARAM)this);
@@ -519,6 +522,9 @@ void ViewerApp::ShowShortcutHelp(HWND owner) {
 INT_PTR CALLBACK ViewerApp::ShortcutHelpProc(HWND dlg, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_INITDIALOG) {
         auto* app = reinterpret_cast<ViewerApp*>(lParam);
+        SetWindowTextW(dlg, Tr(StrId::ShortcutHelpTitle));
+        SetShortcutLabels(dlg);
+        SetDlgItemTextW(dlg, IDOK, Tr(StrId::Close));
         std::wstring labels[Act_Count];
         app->GetShortcutLabels(labels);
         HWND list = GetDlgItem(dlg, IDC_SHORTCUT_LIST);
@@ -529,7 +535,7 @@ INT_PTR CALLBACK ViewerApp::ShortcutHelpProc(HWND dlg, UINT message, WPARAM wPar
         LONG width = 0;
         for (int i = 0; i < Act_Count; ++i) {
             if (labels[i].empty()) continue;
-            std::wstring row = ActionNames[i];
+            std::wstring row = Tr(ActionNames[i]);
             row += L"\t";
             row += labels[i];
             SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)row.c_str());
@@ -570,9 +576,15 @@ INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARA
 
     switch (message) {
     case WM_INITDIALOG: {
+        SetWindowTextW(hDlg, Tr(StrId::KeybindingsTitle));
+        SetShortcutLabels(hDlg);
+        SetDlgItemTextW(hDlg, IDC_BINDING_OVERRIDE, Tr(StrId::BindingOverride));
+        SetDlgItemTextW(hDlg, IDC_SHORTCUT_HELP, Tr(StrId::ShortcutHelp));
+        SetDlgItemTextW(hDlg, IDOK, Tr(StrId::Apply));
+        SetDlgItemTextW(hDlg, IDCANCEL, Tr(StrId::Close));
         HWND hCombo = GetDlgItem(hDlg, IDC_COMBO_ACTION);
         for (int i = 0; i < Act_Count; ++i) {
-            SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)ActionNames[i]);
+            SendMessageW(hCombo, CB_ADDSTRING, 0, (LPARAM)Tr(ActionNames[i]));
         }
         SendMessageW(hCombo, CB_SETCURSEL, 0, 0);
         showShortcut(0);
@@ -603,7 +615,7 @@ INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARA
                 }
                 pApp->WriteSettings(ctx.settingsPath, ctx.windowPlacement, ctx.startFullScreen, ctx.alwaysOnTop);
 
-                SetDlgItemTextW(hDlg, IDOK, L"Applied!");
+                SetDlgItemTextW(hDlg, IDOK, Tr(StrId::Applied));
                 SetTimer(hDlg, KEYBINDING_TIMER_ID, 1500, nullptr);
             }
             return (INT_PTR)TRUE;
@@ -616,7 +628,7 @@ INT_PTR CALLBACK ViewerApp::KeybindingsDialogProc(HWND hDlg, UINT message, WPARA
     case WM_TIMER:
         if (wParam == KEYBINDING_TIMER_ID) {
             KillTimer(hDlg, KEYBINDING_TIMER_ID);
-            SetDlgItemTextW(hDlg, IDOK, L"Apply");
+            SetDlgItemTextW(hDlg, IDOK, Tr(StrId::Apply));
         }
         return (INT_PTR)TRUE;
     }
