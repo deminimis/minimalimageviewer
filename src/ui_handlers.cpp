@@ -715,7 +715,9 @@ void ViewerApp::OnContextMenu(HWND hWnd, POINT pt, bool cropMenu) {
     UINT locationFlags = CanUseCurrentFile() ? MF_STRING : MF_STRING | MF_GRAYED;
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_WITH, Tr(StrId::OpenWith));
     AppendMenuW(hMenu, locationFlags, IDM_OPEN_LOCATION, Tr(StrId::OpenFileLocation));
-    addAction(hMenu, IDM_IMAGE_DETAILS, Act_ImageDetails, L"Image Details…",
+    std::wstring imageDetails = Tr(StrId::ImageDetails);
+    imageDetails += L'…';
+    addAction(hMenu, IDM_IMAGE_DETAILS, Act_ImageDetails, imageDetails.c_str(),
         CanShowImageDetails() ? MF_STRING : MF_STRING | MF_GRAYED);
     AppendMenuW(hMenu, locationFlags, IDM_PROPERTIES, Tr(StrId::Properties));
 

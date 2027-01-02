@@ -309,6 +309,14 @@ INT_PTR CALLBACK ViewerApp::PreferencesDialogProc(HWND hDlg, UINT message, WPARA
             extern int g_languageOverride;
             g_languageOverride = (selIdx > 0) ? (selIdx - 1) : -1;
 
+            const LRESULT topIdx = SendMessageW(hCombo, CB_GETTOPINDEX, 0, 0);
+            // Insert first so a failed allocation leaves the language indices intact.
+            if (SendMessageW(hCombo, CB_INSERTSTRING, 0, (LPARAM)Tr(StrId::SystemDefault)) == 0) {
+                SendMessageW(hCombo, CB_DELETESTRING, 1, 0);
+                SendMessageW(hCombo, CB_SETCURSEL, selIdx, 0);
+                SendMessageW(hCombo, CB_SETTOPINDEX, topIdx, 0);
+            }
+
             ApplyPreferencesTranslations(hDlg);
             return (INT_PTR)TRUE;
         }

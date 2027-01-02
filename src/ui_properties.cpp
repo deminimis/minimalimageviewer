@@ -309,6 +309,8 @@ INT_PTR CALLBACK ViewerApp::ImageDetailsDialogProc(HWND hDlg, UINT message, WPAR
         details = reinterpret_cast<ImageDetailsDialog*>(lParam);
         SetWindowLongPtrW(hDlg, DWLP_USER, lParam);
         details->app.m_ctx.hDetailsDialog = hDlg;
+        SetWindowTextW(hDlg, Tr(StrId::ImageDetails));
+        SetDlgItemTextW(hDlg, IDCANCEL, Tr(StrId::Close));
         if (details->waiting && !details->app.m_ctx.ioBusy[0]) {
             PostMessageW(hDlg, WM_APP_IO_READY, 0, 0);
         }
