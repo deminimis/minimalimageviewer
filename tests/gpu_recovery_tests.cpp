@@ -93,12 +93,16 @@ int wmain() {
         WICBitmapCacheOnLoad, &source)), "CPU bitmap");
     const char svg[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"/>";
     unsigned bitmapUpload = 0;
+    unsigned bitmapCreation = 0;
     for (const char* stage : stages) {
         const std::string_view name(stage);
         const bool svgUpload = name.find(":CreateSvgDocument:") != name.npos;
-        const bool checkerBitmap = name.find(":CreateBitmap:17") != name.npos;
+        // The checkerboard and detail uploads are the two CreateBitmap calls.
+        // Count just those calls so adding a setup step cannot renumber them.
+        const bool createBitmap = name.find(":CreateBitmap:") != name.npos;
+        const bool checkerBitmap = createBitmap && bitmapCreation++ == 0;
         const bool checkerBrush = name.find(":CreateBitmapBrush:") != name.npos;
-        const bool detail = name.find(":CreateBitmap:19") != name.npos;
+        const bool detail = createBitmap && !checkerBitmap;
         const bool bitmap = name.find(":CreateBitmapFromWicBitmap:") != name.npos;
         if (!svgUpload && !checkerBitmap && !checkerBrush && !detail && !bitmap) continue;
         Ready(app);
@@ -198,7 +202,7 @@ int wmain() {
     Ready(app);
     app.DiscardDeviceResources();
     DestroyWindow(ctx.hWnd);
-    Check(tested == 41, "all expected injection sites exercised");
+    Check(tested == 42, "all expected injection sites exercised");
     std::printf("GPU recovery: %u injected setup/draw/present/resize cases passed\n", tested);
 }
 
