@@ -8,6 +8,7 @@ x64/
 x86/
 out/
 build/
+!packages/Microsoft.Windows.ImplementationLibrary.*/build/
 *.user
 *.suo
 *.opensdf
@@ -17,7 +18,12 @@ build/
 # ===========================
 # Windows Store
 # ===========================
-windowsstore/
+windowsstore/*
+!windowsstore/Package.appxmanifest
+!windowsstore/windowsstore.wapproj
+!windowsstore/IcoThumbnailProvider.cpp
+!windowsstore/IcoThumbnailProvider.def
+!windowsstore/IcoThumbnailProvider.vcxproj
 
 # ===========================
 # C++ Rules

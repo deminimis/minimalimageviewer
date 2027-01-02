@@ -7,6 +7,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MinimalImageViewer", "src\M
 EndProject
 Project("{C7167F0D-BC9F-4E6E-AFE1-012C56B48DB5}") = "windowsstore", "windowsstore\windowsstore.wapproj", "{389F2D23-468C-4C27-AC18-17CE803E58D9}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "IcoThumbnailProvider", "windowsstore\IcoThumbnailProvider.vcxproj", "{9D027D3E-EA4E-4447-A727-1A038B3E8995}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -71,6 +73,26 @@ Global
 		{389F2D23-468C-4C27-AC18-17CE803E58D9}.Release|x86.ActiveCfg = Release|x86
 		{389F2D23-468C-4C27-AC18-17CE803E58D9}.Release|x86.Build.0 = Release|x86
 		{389F2D23-468C-4C27-AC18-17CE803E58D9}.Release|x86.Deploy.0 = Release|x86
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|Any CPU.Build.0 = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|ARM.ActiveCfg = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|ARM.Build.0 = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|ARM64.ActiveCfg = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|ARM64.Build.0 = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|x64.ActiveCfg = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|x64.Build.0 = Debug|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|x86.ActiveCfg = Debug|Win32
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Debug|x86.Build.0 = Debug|Win32
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|Any CPU.ActiveCfg = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|Any CPU.Build.0 = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|ARM.ActiveCfg = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|ARM.Build.0 = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|ARM64.ActiveCfg = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|ARM64.Build.0 = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|x64.ActiveCfg = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|x64.Build.0 = Release|x64
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|x86.ActiveCfg = Release|Win32
+		{9D027D3E-EA4E-4447-A727-1A038B3E8995}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

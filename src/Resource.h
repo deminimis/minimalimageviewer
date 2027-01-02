@@ -33,6 +33,9 @@
 #define IDM_PREFERENCES             1039
 #define IDM_KEYBINDINGS             1043
 
+#define IDD_SHORTCUT_HELP           209
+#define IDC_SHORTCUT_HELP           1201
+#define IDC_SHORTCUT_LIST           1202
 #define IDD_KEYBINDINGS_DIALOG      204
 #define IDD_ZOOM_DIALOG             205
 #define IDC_COMBO_ACTION            2024
@@ -41,7 +44,6 @@
 #define IDM_REFRESH                 1051 
 #define IDM_UNDO                    1060
 #define IDM_CENTER_IMAGE            1061
-#define IDM_COMMIT_CROP             1062
 #define IDM_TOGGLE_OSD              1063
 #define IDM_PLAY_PAUSE              1064
 #define IDM_RESUME_ANIM             1065
@@ -52,11 +54,57 @@
 #define IDM_CONTEXT_MENU            1075
 #define IDM_SLIDESHOW               1076
 #define IDM_SET_WALLPAPER           1077
+#define IDM_OPEN_WITH               1078
+#define IDM_READING_MODE            1079
+#define IDM_READING_STEP_75         1081
+#define IDM_READING_STEP_90         1082
+#define IDM_READING_STEP_100        1083
+#define IDM_READING_STEP_25         1084
+#define IDM_READING_STEP_50         1085
+#define IDM_READING_STEP_80         1086
+#define IDM_TOGGLE_ZOOM             1087
+#define IDM_REDO                    1088
+#define IDM_BORDERLESS              1089
+#define IDM_CROP_RATIO_FIRST        1120 // 1120-1146 reserved for built-in and custom crop ratios
+#define IDM_CROP_SIZE_FIRST         1150 // 1150-1168 reserved for fixed crop sizes
+#define IDM_SHOW_TOOLBAR            1098
+#define IDM_IMAGE_DETAILS           1099
+#define IDM_FIRST_IMG               1100
+#define IDM_LAST_IMG                1101
+#define IDM_PREV_10_IMG             1102
+#define IDM_NEXT_10_IMG             1103
+#define IDM_RENAME_IMG              1104
+#define IDM_COPY_PATH               1105
+#define IDM_COPY_FILENAME           1106
+#define IDM_COPY_FOLDER             1107
+#define IDM_EXTERNAL_EDITOR         1108
+#define IDM_SORT_BY_CREATED_ASC 1110
+#define IDM_SORT_BY_CREATED_DESC 1111
+#define IDM_SORT_BY_EXTENSION_ASC 1112
+#define IDM_SORT_BY_EXTENSION_DESC 1113
+#define IDM_SORT_BY_RANDOM 1114
+
+#define IDD_RENAME_IMAGE            208
+#define IDC_RENAME_STEM             1901
+#define IDC_RENAME_EXTENSION        1902
+
+#define IDD_IMAGE_DETAILS           207
+#define IDC_DETAILS_TEXT           2053
+#define IDC_DETAILS_COPY_ALL       2054
 
 #define IDD_RESIZE_DIALOG           201
+#define IDD_RESIZE_PERCENT_DIALOG   206
 #define IDC_EDIT_WIDTH              2001
 #define IDC_EDIT_HEIGHT             2002
 #define IDC_CHECK_ASPECT            2003
+#define IDC_EDIT_RESIZE_PERCENT     2042
+#define IDC_SPIN_RESIZE_PERCENT     2043
+#define IDC_RESIZE_PRESET_1         2044
+#define IDC_RESIZE_PRESET_2         2045
+#define IDC_RESIZE_PRESET_3         2046
+#define IDC_RESIZE_PRESET_4         2047
+#define IDC_CHECK_RESIZE_PERCENTAGE 2048
+#define IDC_STATIC_RESIZE_PERCENT   2049
 
 #define IDD_PREFERENCES_DIALOG      202
 #define IDC_RADIO_BG_GREY           2004
@@ -68,8 +116,8 @@
 #define IDC_CHECK_SINGLE_INSTANCE   2010
 #define IDC_RADIO_ZOOM_FIT          2011
 #define IDC_RADIO_ZOOM_ACTUAL       2012
-#define IDC_STATIC_BG_GROUP         2013
-#define IDC_STATIC_APP_GROUP        2014
+#define IDC_STATIC_APPEARANCE_GROUP 2013
+#define IDC_STATIC_BEHAVIOR_GROUP   2014
 #define IDC_STATIC_ZOOM_GROUP       2015
 #define IDC_CHECK_AUTO_REFRESH      2023  
 #define IDC_CHECK_SMOOTH_SCALING    2026
@@ -80,5 +128,17 @@
 #define IDC_BTN_REGISTER_ASSOC      2033
 #define IDC_STATIC_LANGUAGE         2034
 #define IDC_COMBO_LANGUAGE          2035
+#define IDC_RADIO_BG_TRANSPARENT_DARK 2036
+#define IDC_CHECK_WRAP_AROUND        2037
+#define IDC_CHECK_WHEEL_NAVIGATION  2038
+#define IDC_RADIO_ZOOM_ADAPTIVE     2039
+#define IDC_CHECK_PRESERVE_ZOOM_BETWEEN_IMAGES 2040
+#define IDC_CHECK_PRESERVE_PAN_BETWEEN_IMAGES 2055
+#define IDC_CHECK_SHOW_IMAGE_COUNTER 2050
+#define IDC_STATIC_NAVIGATION_GROUP 2051
+#define IDC_STATIC_BG_LABEL         2052
 
+#define IDC_SHORTCUT_ACTION_LABEL   2060
+#define IDC_SHORTCUT_KEY_LABEL      2061
+#define IDC_BINDING_OVERRIDE        2041
 #define IDC_STATIC                  -1
